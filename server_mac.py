@@ -56,8 +56,8 @@ mcp = FastMCP(
 
 HEAD = r'''
 on run argv
-  set US to character id 31
-  set RS to character id 30
+  set wlFieldSep to character id 31
+  set wlRecSep to character id 30
   if application "Microsoft Word" is not running then error "WORD_NOT_RUNNING"
   tell application "Microsoft Word"
     if (count of documents) = 0 then error "NO_DOCUMENTS"
@@ -222,8 +222,8 @@ AGENT_INFO = r'''
         set au to au & (get author of every Word comment of d)
       end try
     end if
-    set AppleScript's text item delimiters to US
-    return un & RS & rv & RS & (au as string)
+    set AppleScript's text item delimiters to wlFieldSep
+    return un & wlRecSep & rv & wlRecSep & (au as string)
 '''
 SET_REGISTRY = r'''
     try
@@ -438,10 +438,10 @@ LIST_DOCS = r'''
       try
         set nr to count of revisions of dd
       end try
-      set end of out to (name of dd) & US & (full name of dd) & US & ((saved of dd) as string) & US & ((track revisions of dd) as string) & US & ((count of paragraphs of dd) as string) & US & (nc as string) & US & (nr as string)
+      set end of out to (name of dd) & wlFieldSep & (full name of dd) & wlFieldSep & ((saved of dd) as string) & wlFieldSep & ((track revisions of dd) as string) & wlFieldSep & ((count of paragraphs of dd) as string) & wlFieldSep & (nc as string) & wlFieldSep & (nr as string)
     end repeat
-    set AppleScript's text item delimiters to RS
-    return (name of active document) & RS & (out as string)
+    set AppleScript's text item delimiters to wlRecSep
+    return (name of active document) & wlRecSep & (out as string)
 '''
 
 
@@ -498,7 +498,7 @@ READ = r'''
     set tb to {}
     repeat with k from 1 to count of tables of d
       set tr to text object of table k of d
-      set end of tb to ((start of content of tr) as string) & US & ((end of content of tr) as string)
+      set end of tb to ((start of content of tr) as string) & wlFieldSep & ((end of content of tr) as string)
     end repeat
     set out to {}
     repeat with i from s to e
@@ -516,12 +516,12 @@ READ = r'''
       try
         set ls to list string of list format of r
       end try
-      set end of out to (i as string) & US & st & US & ls & US & ((start of content of r) as string) & US & (content of r)
+      set end of out to (i as string) & wlFieldSep & st & wlFieldSep & ls & wlFieldSep & ((start of content of r) as string) & wlFieldSep & (content of r)
     end repeat
     set AppleScript's text item delimiters to "|"
     set tbs to tb as string
-    set AppleScript's text item delimiters to RS
-    return (n as string) & RS & tbs & RS & (out as string)
+    set AppleScript's text item delimiters to wlRecSep
+    return (n as string) & wlRecSep & tbs & wlRecSep & (out as string)
 '''
 
 
@@ -586,10 +586,10 @@ FIND = r'''
       if not ok then exit repeat
       set ps to start of content of r
       set pidx to count of paragraphs of (create range d start 0 end (ps + 1))
-      set end of out to (pidx as string) & US & (content of text object of paragraph pidx of d)
+      set end of out to (pidx as string) & wlFieldSep & (content of text object of paragraph pidx of d)
       set cur to end of content of r
     end repeat
-    set AppleScript's text item delimiters to RS
+    set AppleScript's text item delimiters to wlRecSep
     return out as string
 '''
 
@@ -611,7 +611,7 @@ SELECTION = r'''
     try
       set t to content of sel
     end try
-    return (a as string) & US & (b as string) & US & ((s = e) as string) & US & t
+    return (a as string) & wlFieldSep & (b as string) & wlFieldSep & ((s = e) as string) & wlFieldSep & t
 '''
 
 
@@ -637,13 +637,13 @@ READ_TABLE = r'''
         end try
         set end of rowv to v
       end repeat
-      set AppleScript's text item delimiters to US
+      set AppleScript's text item delimiters to wlFieldSep
       set end of out to rowv as string
     end repeat
     set ts to start of content of text object of t
     set fp to count of paragraphs of (create range d start 0 end (ts + 1))
-    set AppleScript's text item delimiters to RS
-    return (fp as string) & RS & (out as string)
+    set AppleScript's text item delimiters to wlRecSep
+    return (fp as string) & wlRecSep & (out as string)
 '''
 
 
@@ -678,9 +678,9 @@ LIST_COMMENTS = r'''
         set sE to end of content of sr
         set pidx to count of paragraphs of (create range d start 0 end ((start of content of sr) + 1))
       end try
-      set end of out to (k as string) & US & (author of c) & US & ct & US & sc & US & (pidx as string) & US & (sS as string) & US & (sE as string)
+      set end of out to (k as string) & wlFieldSep & (author of c) & wlFieldSep & ct & wlFieldSep & sc & wlFieldSep & (pidx as string) & wlFieldSep & (sS as string) & wlFieldSep & (sE as string)
     end repeat
-    set AppleScript's text item delimiters to RS
+    set AppleScript's text item delimiters to wlRecSep
     return out as string
 '''
 
@@ -762,9 +762,9 @@ LIST_REVISIONS = r'''
       try
         set ty to (revision type of rv) as string
       end try
-      set end of out to (k as string) & US & (author of rv) & US & ty & US & tx & US & (pidx as string)
+      set end of out to (k as string) & wlFieldSep & (author of rv) & wlFieldSep & ty & wlFieldSep & tx & wlFieldSep & (pidx as string)
     end repeat
-    set AppleScript's text item delimiters to RS
+    set AppleScript's text item delimiters to wlRecSep
     return out as string
 '''
 
@@ -816,7 +816,7 @@ end applyBold
 REPLACE_PARA = _guarded(r'''
     set i to (item 3 of argv) as integer
     set newText to item 4 of argv
-    set AppleScript's text item delimiters to US
+    set AppleScript's text item delimiters to wlFieldSep
     set boldList to text items of (item 5 of argv)
     set r to text object of paragraph i of d
     set s to start of content of r
@@ -855,7 +855,7 @@ REPLACE_TEXT = _guarded(r'''
     set pidx to (item 5 of argv) as integer
     set allOcc to (item 6 of argv) is "true"
     set mc to (item 7 of argv) is "true"
-    set AppleScript's text item delimiters to US
+    set AppleScript's text item delimiters to wlFieldSep
     set boldList to text items of (item 8 of argv)
     if pidx > 0 then
       set sr to text object of paragraph pidx of d
@@ -899,7 +899,7 @@ def word_replace_text(find: str, replace: str, doc: str = "", paragraph: int = 0
 INSERT = _guarded(r'''
     set i to (item 3 of argv) as integer
     set st to item 4 of argv
-    set AppleScript's text item delimiters to RS
+    set AppleScript's text item delimiters to wlRecSep
     set texts to text items of (item 5 of argv)
     set boldSets to text items of (item 6 of argv)
     set made to {}
@@ -915,14 +915,14 @@ INSERT = _guarded(r'''
       set r to text object of paragraph cur of d
       set rr to create range d start (start of content of r) end ((end of content of r) - 1)
       set content of rr to (item k of texts)
-      set AppleScript's text item delimiters to US
+      set AppleScript's text item delimiters to wlFieldSep
       my applyBold(d, text object of paragraph cur of d, text items of (item k of boldSets))
-      set AppleScript's text item delimiters to RS
+      set AppleScript's text item delimiters to wlRecSep
       if st is not "" then set style of paragraph cur of d to st
       set end of made to (cur as string)
     end repeat
 ''', tail=r'''
-    set AppleScript's text item delimiters to US
+    set AppleScript's text item delimiters to wlFieldSep
     return made as string
 ''')
 
@@ -982,7 +982,7 @@ SET_CELL = _guarded(r'''
     set r to text object of c
     set rr to create range d start (start of content of r) end ((end of content of r) - 1)
     set content of rr to (item 6 of argv)
-    set AppleScript's text item delimiters to US
+    set AppleScript's text item delimiters to wlFieldSep
     my applyBold(d, text object of c, text items of (item 7 of argv))
 ''', tail=r'''
     return content of text object of c
@@ -1012,7 +1012,7 @@ ADD_ROW = _guarded(r'''
     select (text object of (get cell from table t row ar column 1))
     insert rows selection position below number of rows 1
     set newRow to ar + 1
-    set AppleScript's text item delimiters to RS
+    set AppleScript's text item delimiters to wlRecSep
     set vals to text items of (item 5 of argv)
     repeat with k from 1 to count of vals
       try
