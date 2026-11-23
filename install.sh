@@ -85,7 +85,22 @@ chmod +x "$DEST/Word-Live.command"
 c_ok "$DEST"
 
 step "Registrace v Claude Code"
-"$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+# Přednostně přes `claude mcp`: ~/.claude.json si drží v paměti i běžící Claude Code / aplikace Claude
+# a při dalším zápisu by přímou úpravu souboru přepsal (registrace by tiše zmizela).
+CC="$(command -v claude || true)"
+if [ -n "$CC" ] && [ "$TH" = "$HOME" ]; then
+  "$CC" mcp remove --scope user word-live >/dev/null 2>&1 || true
+  JSON="$("$VPY" -c 'import json,sys; print(json.dumps({"type": "stdio", "command": sys.argv[1], "args": [sys.argv[2]], "env": {"PYTHONIOENCODING": "utf-8"}}))' "$VPY" "$DEST/server_mac.py")"
+  if "$CC" mcp add-json --scope user word-live "$JSON" >/dev/null; then
+    c_ok "zaregistrováno přes claude mcp (uživatelská úroveň)"
+  else
+    c_warn "claude mcp add-json selhal – zapisuji přímo do ~/.claude.json"
+    "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+  fi
+else
+  "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+  c_warn "zapsáno přímo do ~/.claude.json – pokud běží aplikace Claude, ukončete ji a spusťte instalaci znovu"
+fi
 
 step "Ověření"
 echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word – povolte)"

@@ -27,7 +27,7 @@ try:  # mcp >= 2
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
 
-__version__ = "1.6.1"
+__version__ = "1.6.1-opravy1"
 MAX_TEXT = 4000
 US, RS = "\x1f", "\x1e"
 
@@ -71,21 +71,43 @@ TAIL = r'''
 end run
 '''
 # společné pomocné bloky (vkládají se do skriptů)
-AUTHOR_ON = r'''
+# Jméno uživatele ve Wordu se na dobu úpravy přepne na jméno agenta. Musí se vrátit VŽDY, i když úprava
+# skončí chybou (neplatný index, text nenalezen …) – jinak uživatel dál píše a komentuje jako „ClaudeMS“
+# a jeho úkoly v komentářích se začnou brát jako odpovědi agenta. Proto _guarded() obalí tělo skriptu
+# v try/on error, které jméno i sledování změn vrátí a chybu pošle dál.
+# Pojistka pro případ, kdy osascript zabije timeout uprostřed (on error se nespustí): poslední argument
+# skriptu je skutečné jméno člověka (state/human.json); když Word právě hlásí jméno „Claude…“, obnoví se
+# na ně místo na jméno agenta.
+USER_ON = r'''
     set oldUser to missing value
     try
       set oldUser to user name
+      if oldUser starts with "Claude" and (last item of argv) is not "" then set oldUser to (last item of argv)
       set user name to "__AGENT__"
     end try
-    set oldTrack to track revisions of d
-    set track revisions of d to ((item 2 of argv) is "true")
 '''
-AUTHOR_OFF = r'''
-    set track revisions of d to oldTrack
+USER_OFF = r'''
     try
       if oldUser is not missing value then set user name to oldUser
     end try
 '''
+TRACK_ON = r'''
+    set oldTrack to track revisions of d
+    set track revisions of d to ((item 2 of argv) is "true")
+'''
+TRACK_OFF = r'''
+    try
+      set track revisions of d to oldTrack
+    end try
+'''
+
+
+def _guarded(code: str, track: bool = True, tail: str = "") -> str:
+    """Tělo skriptu s autorem = agent; jméno (a sledování změn) se vrátí i při chybě."""
+    off = (TRACK_OFF if track else "") + USER_OFF
+    return (USER_ON + "    try\n" + (TRACK_ON if track else "") + code
+            + "    on error errMsg number errNum\n" + off + "      error errMsg number errNum\n"
+            + "    end try\n" + off + tail)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -148,6 +170,7 @@ def _osa(body: str, *args, timeout: int = 120, extra: str = "") -> str:
         _check_paused()
     if "__AGENT__" in script:  # jméno agenta Claude<iniciály>[číslo] pro daný dokument (item 1 of argv)
         script = script.replace("__AGENT__", _agent(str(args[0]) if args else ""))
+        args = (*args, _human_name())  # poslední argument: skutečné jméno člověka (viz USER_ON)
     p = subprocess.run(["osascript", "-", *[str(a) for a in args]], input=script, capture_output=True,
                        text=True, encoding="utf-8", timeout=timeout)
     if p.returncode != 0:
@@ -241,8 +264,33 @@ def _parse_registry(raw: str) -> dict:
     return out
 
 
+HUMAN = "human.json"
+
+
+def _human_name() -> str:
+    """Skutečné jméno uživatele ve Wordu, naposledy viděné jindy než během úpravy agenta."""
+    try:
+        with open(_state_path(HUMAN), encoding="utf-8") as f:
+            return (json.load(f).get("user") or "").strip()
+    except Exception:
+        return ""
+
+
+def _remember_human(un: str):
+    if not un or un.lower().startswith("claude") or un == _human_name():
+        return
+    try:
+        tmp = _state_path(f"{HUMAN}.{os.getpid()}.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"user": un}, f, ensure_ascii=False)
+        os.replace(tmp, _state_path(HUMAN))
+    except Exception:
+        pass
+
+
 def _agent_state(doc: str, scan: bool = True):
     un, rv, au = (_osa(AGENT_INFO, doc, "1" if scan else "0").split(RS) + ["", "", ""])[:3]
+    _remember_human(un.strip())
     return un.strip(), _parse_registry(rv), {a for a in au.split(US) if a}
 
 
@@ -759,7 +807,7 @@ on applyBold(d, rr, boldList)
 end applyBold
 '''
 
-REPLACE_PARA = AUTHOR_ON + r'''
+REPLACE_PARA = _guarded(r'''
     set i to (item 3 of argv) as integer
     set newText to item 4 of argv
     set AppleScript's text item delimiters to US
@@ -772,9 +820,9 @@ REPLACE_PARA = AUTHOR_ON + r'''
     set content of rr to newText
     set r to text object of paragraph i of d
     my applyBold(d, r, boldList)
-''' + AUTHOR_OFF + r'''
+''', tail=r'''
     return content of text object of paragraph i of d
-'''
+''')
 
 
 def _osa_edit(body: str, *args) -> str:
@@ -795,7 +843,7 @@ def word_replace_paragraph(paragraph: int, text: str, doc: str = "", track_chang
     return {"i": paragraph, "text": _clean(out)}
 
 
-REPLACE_TEXT = AUTHOR_ON + r'''
+REPLACE_TEXT = _guarded(r'''
     set ft to item 3 of argv
     set rt to item 4 of argv
     set pidx to (item 5 of argv) as integer
@@ -827,9 +875,9 @@ REPLACE_TEXT = AUTHOR_ON + r'''
       if pidx = 0 then set sr to text object of d
       if not allOcc then exit repeat
     end repeat
-''' + AUTHOR_OFF + r'''
+''', tail=r'''
     return n as string
-'''
+''')
 
 
 @tool
@@ -842,7 +890,7 @@ def word_replace_text(find: str, replace: str, doc: str = "", paragraph: int = 0
     return {"replaced": int(out or 0)}
 
 
-INSERT = AUTHOR_ON + r'''
+INSERT = _guarded(r'''
     set i to (item 3 of argv) as integer
     set st to item 4 of argv
     set AppleScript's text item delimiters to RS
@@ -867,10 +915,10 @@ INSERT = AUTHOR_ON + r'''
       if st is not "" then set style of paragraph cur of d to st
       set end of made to (cur as string)
     end repeat
-''' + AUTHOR_OFF + r'''
+''', tail=r'''
     set AppleScript's text item delimiters to US
     return made as string
-'''
+''')
 
 
 @tool
@@ -884,14 +932,14 @@ def word_insert_paragraphs(after: int, paragraphs: list[str], doc: str = "", sty
     return {"inserted_paragraphs": [int(x) for x in out.split(US) if x]}
 
 
-DELETE = AUTHOR_ON + r'''
+DELETE = _guarded(r'''
     set a to (item 3 of argv) as integer
     set b to (item 4 of argv) as integer
     set rr to create range d start (start of content of text object of paragraph a of d) end (end of content of text object of paragraph b of d)
     set content of rr to ""
-''' + AUTHOR_OFF + r'''
+''', tail=r'''
     return "ok"
-'''
+''')
 
 
 @tool
@@ -922,7 +970,7 @@ def word_set_style(first: int, style: str, last: int = 0, doc: str = "") -> dict
     return {"styled": [first, last or first], "style": style}
 
 
-SET_CELL = AUTHOR_ON + r'''
+SET_CELL = _guarded(r'''
     set t to table ((item 3 of argv) as integer) of d
     set c to get cell from table t row ((item 4 of argv) as integer) column ((item 5 of argv) as integer)
     set r to text object of c
@@ -930,9 +978,9 @@ SET_CELL = AUTHOR_ON + r'''
     set content of rr to (item 6 of argv)
     set AppleScript's text item delimiters to US
     my applyBold(d, text object of c, text items of (item 7 of argv))
-''' + AUTHOR_OFF + r'''
+''', tail=r'''
     return content of text object of c
-'''
+''')
 
 
 @tool
@@ -948,7 +996,7 @@ def word_set_table_cell(table: int, row: int, column: int, text: str, doc: str =
     return {"table": table, "row": row, "column": column, "text": _clean(out)}
 
 
-ADD_ROW = AUTHOR_ON + r'''
+ADD_ROW = _guarded(r'''
     set t to table ((item 3 of argv) as integer) of d
     set ar to (item 4 of argv) as integer
     set nr to number of rows of t
@@ -970,9 +1018,9 @@ ADD_ROW = AUTHOR_ON + r'''
     try
       select (create range d start oldS end oldE)
     end try
-''' + AUTHOR_OFF + r'''
+''', tail=r'''
     return newRow as string
-'''
+''')
 
 
 @tool
@@ -984,12 +1032,7 @@ def word_add_table_row(table: int, cells: list[str], after_row: int = 0, doc: st
     return {"table": table, "row": int(out)}
 
 
-ADD_COMMENT = r'''
-    set oldUser to missing value
-    try
-      set oldUser to user name
-      set user name to "__AGENT__"
-    end try
+ADD_COMMENT = _guarded(r'''
     set pidx to (item 2 of argv) as integer
     set an to item 3 of argv
     set tx to item 4 of argv
@@ -1011,11 +1054,9 @@ ADD_COMMENT = r'''
     on error
       make new Word comment at d with properties {comment text:tx, scope:r}
     end try
-    try
-      if oldUser is not missing value then set user name to oldUser
-    end try
+''', track=False, tail=r'''
     return "ok"
-'''
+''')
 
 
 @tool
@@ -1027,12 +1068,7 @@ def word_add_comment(text: str, paragraph: int = 0, anchor_text: str = "", doc: 
     return {"comment_added": True}
 
 
-REPLY = r'''
-    set oldUser to missing value
-    try
-      set oldUser to user name
-      set user name to "__AGENT__"
-    end try
+REPLY = _guarded(r'''
     set c to Word comment ((item 2 of argv) as integer) of d
     set sr to scope of c
     set r to create range d start (start of content of sr) end (end of content of sr)
@@ -1041,11 +1077,9 @@ REPLY = r'''
     on error
       make new Word comment at d with properties {comment text:(item 3 of argv), scope:r}
     end try
-    try
-      if oldUser is not missing value then set user name to oldUser
-    end try
+''', track=False, tail=r'''
     return "ok"
-'''
+''')
 
 
 @tool

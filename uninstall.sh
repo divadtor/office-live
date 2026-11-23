@@ -6,6 +6,10 @@ TH="${1:-$HOME}"
 DEST="$TH/.claude/tools/word-live"
 PYX="$DEST/venv/bin/python"
 [ -x "$PYX" ] || PYX="$(command -v python3 || true)"
+CC="$(command -v claude || true)"
+if [ -n "$CC" ] && [ "$TH" = "$HOME" ]; then
+  "$CC" mcp remove --scope user word-live >/dev/null 2>&1 || true
+fi
 if [ -n "$PYX" ] && [ -f "$DEST/register.py" ] && [ -f "$TH/.claude.json" ]; then
   "$PYX" "$DEST/register.py" remove "$TH/.claude.json"
 else

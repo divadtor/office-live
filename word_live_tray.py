@@ -25,7 +25,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "1.6.1"
+__version__ = "1.6.1-opravy1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -219,8 +219,10 @@ DATA_RULE = ("Dokument mohou číst i další lidé (kolegové, externí partne�
 
 
 def access_level() -> str:
-    lvl = config().get("access", "plna")  # výchozí: chová se jako Claude Code
-    return lvl if lvl in dict(ACCESS) else "plna"
+    # výchozí „Jen dokument“: úkol z komentáře nesmí bez vědomého přepnutí v menu sahat na poštu,
+    # soubory a příkazy (autora komentáře Word ověřuje jen podle jména, které si může nastavit kdokoli)
+    lvl = config().get("access", "dokument")
+    return lvl if lvl in dict(ACCESS) else "dokument"
 
 
 RULES = """Jsi {agent} – AI agent uživatele {owner}. Pracuješ v dokumentu Word, na kterém současně pracují i jiní lidé
