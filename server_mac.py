@@ -135,11 +135,20 @@ USER_OFF = r'''
 '''
 TRACK_ON = r'''
     set wl_oldTrack to track revisions of wl_d
-    set track revisions of wl_d to ((item 2 of argv) is "true")
+    set wl_wantTrack to ((item 2 of argv) is "true")
+    -- nastavovat jen při rozdílu (jako verze pro Windows); když Word nastavení odmítne (-10006, typicky
+    -- kurzor v podokně komentářů), srozumitelná chyba místo úpravy bez sledování změn
+    if wl_oldTrack is not wl_wantTrack then
+      try
+        set track revisions of wl_d to wl_wantTrack
+      on error
+        error "WORD_TRACK_BUSY: Word teď nedovolil přepnout sledování změn – nejspíš je kurzor v podokně komentářů nebo je otevřený dialog. Uživatel má kliknout do textu dokumentu (nebo stisknout Esc); pak úpravu zopakuj. Nic jsem nezměnil."
+      end try
+    end if
 '''
 TRACK_OFF = r'''
     try
-      set track revisions of wl_d to wl_oldTrack
+      if (track revisions of wl_d) is not wl_oldTrack then set track revisions of wl_d to wl_oldTrack
     end try
 '''
 
@@ -977,7 +986,10 @@ INSERT = _guarded(r'''
       set wl_rr to create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)
       set content of wl_rr to (item wl_k of wl_texts)
       set AppleScript's text item delimiters to wlFieldSep
-      my applyBold(wl_d, text object of paragraph wl_cur of wl_d, text items of (item wl_k of wl_boldSets))
+      -- text items of "" = {} → u jediného odstavce bez tučných úseků by „item 1“ spadlo
+      set wl_bl to {}
+      if wl_k <= (count of wl_boldSets) then set wl_bl to text items of (item wl_k of wl_boldSets)
+      my applyBold(wl_d, text object of paragraph wl_cur of wl_d, wl_bl)
       set AppleScript's text item delimiters to wlRecSep
       if wl_st is not "" then set style of paragraph wl_cur of wl_d to wl_st
       set end of wl_made to (wl_cur as string)
