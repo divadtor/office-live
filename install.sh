@@ -2,7 +2,8 @@
 # word-live – instalace MCP serveru pro Claude Code na macOS (živé úpravy dokumentů ve Wordu)
 #
 # Použití (Terminál):  bash ~/Downloads/word-live-macos/install.sh [--no-claude-md] [--python /cesta/python3]
-#                                                               [--user-name "Jméno Příjmení"]
+#                                                               [--user-name "Jméno Příjmení"] [--server-only]
+#   --server-only: jen server pro vzdálený Claude Code (přes SSH) – bez registrace, CLAUDE.md a ikony
 #
 # Co udělá:
 #   1. najde Python 3.10+ (Homebrew / python.org),
@@ -23,6 +24,7 @@ ADD_MD=1
 PY_ARG=""
 USER_NAME=""
 AUTOSTART=1
+SERVER_ONLY=0
 TH="$HOME"           # jen pro testování: --home <adresář>
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,6 +33,7 @@ while [ $# -gt 0 ]; do
     --home) TH="$2"; shift ;;
     --user-name) USER_NAME="$2"; shift ;;
     --no-autostart) AUTOSTART=0 ;;
+    --server-only) SERVER_ONLY=1; ADD_MD=0; AUTOSTART=0 ;;
     *) echo "Neznámý parametr: $1"; exit 2 ;;
   esac
   shift
@@ -83,6 +86,14 @@ chmod +x "$DEST/uninstall.sh"
 printf '#!/bin/bash\nnohup "%s" "%s" >/dev/null 2>&1 &\n' "$VPY" "$DEST/word_live_tray.py" > "$DEST/Word-Live.command"
 chmod +x "$DEST/Word-Live.command"
 c_ok "$DEST"
+
+if [ "$SERVER_ONLY" = "1" ]; then
+  # Claude Code běží jinde (hub) a server spouští přes SSH – tady jen ověřit, že naběhne a vidí Word
+  step "Ověření (jen server, Claude Code běží na jiném stroji)"
+  "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/server_mac.py" || { echo "Server se nespustil – viz chyba výše."; exit 1; }
+  printf '\n\033[32mHotovo.\033[0m Server je v %s, spouští ho vzdálený Claude Code přes SSH.\n' "$DEST"
+  exit 0
+fi
 
 step "Registrace v Claude Code"
 # Přednostně přes `claude mcp`: ~/.claude.json si drží v paměti i běžící Claude Code / aplikace Claude
