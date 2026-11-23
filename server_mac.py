@@ -24,8 +24,10 @@ import unicodedata
 
 try:  # mcp >= 2
     from mcp.server.mcpserver import MCPServer as FastMCP
+    from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp.exceptions import ToolError
 
 __version__ = "1.6.1-opravy1"
 MAX_TEXT = 4000
@@ -152,13 +154,17 @@ def tool(fn):
     def wrapper(*a, **kw):
         try:
             return fn(*a, **kw)
-        except Exception:
+        except ToolError:
+            raise
+        except Exception as e:
             try:
                 with open(_state_path("server-errors.log"), "a", encoding="utf-8") as f:
                     f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {fn.__name__} {kw}\n{traceback.format_exc()}\n")
             except Exception:
                 pass
-            raise
+            # mcp 2.x pošle klientovi text chyby jen u ToolError; jinou výjimku nahradí obecným
+            # „Error executing tool …“ – agent by se nedozvěděl, že Word neběží nebo že se odstavec mezitím změnil
+            raise ToolError(str(e)) from e
     return mcp.tool()(wrapper)
 
 
