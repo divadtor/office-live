@@ -1,0 +1,133 @@
+#!/bin/bash
+# word-live – instalace MCP serveru pro Claude Code na macOS (živé úpravy dokumentů ve Wordu)
+#
+# Použití (Terminál):  bash ~/Downloads/word-live-macos/install.sh [--no-claude-md] [--python /cesta/python3]
+#                                                               [--user-name "Jméno Příjmení"]
+#
+# Co udělá:
+#   1. najde Python 3.10+ (Homebrew / python.org),
+#   2. vytvoří virtuální prostředí ~/.claude/tools/word-live/venv a nainstaluje balíček mcp 2.x,
+#   3. zkopíruje server do ~/.claude/tools/word-live/,
+#   4. zaregistruje ho v ~/.claude.json (uživatelská úroveň, všechny projekty; předtím záloha),
+#   5. ověří, že server naběhne (macOS se může zeptat na povolení ovládat Microsoft Word),
+#   6. vypíše jméno agenta ve Wordu: Claude + iniciály (např. ClaudeMS); jméno bere z účtu macOS,
+#      jiné lze zadat --user-name "Jméno Příjmení" (uloží se do config.json),
+#   7. doplní / aktualizuje pokyn v ~/.claude/CLAUDE.md (vypnout: --no-claude-md),
+#   8. nainstaluje a spustí ikonu Word-Live v liště nabídek (hlídání úkolů v komentářích, pozastavení);
+#      spouští se po přihlášení (vypnout: --no-autostart). Ruční spuštění: dvojklik na Word-Live.command.
+# Lze spustit opakovaně (aktualizace na novou verzi).
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ADD_MD=1
+PY_ARG=""
+USER_NAME=""
+AUTOSTART=1
+TH="$HOME"           # jen pro testování: --home <adresář>
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --no-claude-md) ADD_MD=0 ;;
+    --python) PY_ARG="$2"; shift ;;
+    --home) TH="$2"; shift ;;
+    --user-name) USER_NAME="$2"; shift ;;
+    --no-autostart) AUTOSTART=0 ;;
+    *) echo "Neznámý parametr: $1"; exit 2 ;;
+  esac
+  shift
+done
+
+c_ok()   { printf '   \033[32mOK\033[0m  %s\n' "$1"; }
+c_warn() { printf '   \033[33m!\033[0m   %s\n' "$1"; }
+step()   { printf '\n\033[36m== %s\033[0m\n' "$1"; }
+
+step "Kontrola prostředí"
+[ "$(uname)" = "Darwin" ] || { echo "Tento instalátor je pro macOS. Ve Windows použijte install.cmd."; exit 1; }
+if [ -d "/Applications/Microsoft Word.app" ]; then c_ok "Microsoft Word nalezen"
+else c_warn "Microsoft Word nebyl v /Applications nalezen – server poběží, ale bez Wordu nebude co upravovat."; fi
+
+step "Python"
+py_ok() { "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; }
+PY=""
+if [ -n "$PY_ARG" ]; then
+  py_ok "$PY_ARG" && PY="$PY_ARG" || { echo "Zadaný Python '$PY_ARG' není 3.10+."; exit 1; }
+else
+  for c in python3.13 python3.12 python3.11 python3.10 /opt/homebrew/bin/python3 /usr/local/bin/python3 \
+           /Library/Frameworks/Python.framework/Versions/Current/bin/python3 python3; do
+    if command -v "$c" >/dev/null 2>&1 && py_ok "$c"; then PY="$(command -v "$c")"; break; fi
+  done
+fi
+if [ -z "$PY" ]; then
+  c_warn "Python 3.10+ nenalezen (systémový python3 z Xcode je obvykle 3.9 – nestačí)."
+  echo "   Nainstalujte ho:  brew install python@3.13   nebo z https://www.python.org/downloads/macos/"
+  echo "   a spusťte instalaci znovu."
+  exit 1
+fi
+c_ok "Python: $PY ($("$PY" -c 'import sys; print(sys.version.split()[0])'))"
+
+step "Virtuální prostředí a balíček mcp"
+DEST="$TH/.claude/tools/word-live"
+mkdir -p "$DEST"
+if [ ! -x "$DEST/venv/bin/python" ]; then "$PY" -m venv "$DEST/venv"; fi
+VPY="$DEST/venv/bin/python"
+"$VPY" -m pip install --disable-pip-version-check -q --upgrade pip
+"$VPY" -m pip install --disable-pip-version-check -q --upgrade "mcp>=2.3,<3" "pystray>=0.19" "pillow>=10"
+"$VPY" -c "import mcp, pystray, PIL" || { echo "Balíčky se nepodařilo načíst."; exit 1; }
+c_ok "venv: $DEST/venv"
+
+step "Kopírování serveru"
+pkill -f "word_live_tray.py" 2>/dev/null || true   # běžící ikonu (starou verzi) ukončit
+for f in server_mac.py word_live_tray.py README.md selftest.py selftest_mac.py register.py uninstall.sh claude-md-snippet.md; do
+  cp "$HERE/$f" "$DEST/$f"
+done
+chmod +x "$DEST/uninstall.sh"
+printf '#!/bin/bash\nnohup "%s" "%s" >/dev/null 2>&1 &\n' "$VPY" "$DEST/word_live_tray.py" > "$DEST/Word-Live.command"
+chmod +x "$DEST/Word-Live.command"
+c_ok "$DEST"
+
+step "Registrace v Claude Code"
+"$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+
+step "Ověření"
+echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word – povolte)"
+"$VPY" "$DEST/selftest.py" "$VPY" "$DEST/server_mac.py" || { echo "Server se nespustil – viz chyba výše."; exit 1; }
+
+step "Jméno agenta ve Wordu (Claude + iniciály)"
+CFG="$DEST/config.json"
+if [ -n "$USER_NAME" ]; then
+  "$VPY" -c 'import json,sys; json.dump({"user_name": sys.argv[2]}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)' "$CFG" "$USER_NAME"
+  WHO="$USER_NAME"
+elif [ -f "$CFG" ]; then
+  WHO="$("$VPY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("user_name",""))' "$CFG")"
+else
+  WHO="$(id -F 2>/dev/null || true)"
+fi
+[ -n "$WHO" ] || WHO="$USER"
+INI="$("$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from server_mac import _initials; print(_initials(sys.argv[2]))' "$DEST" "$WHO")"
+c_ok "uživatel: $WHO → agent ve Wordu: Claude$INI (při shodě iniciál v dokumentu Claude${INI}2 …)"
+if [ "${#INI}" -lt 2 ]; then
+  c_warn "Jméno nevypadá jako 'Jméno Příjmení'. Nastavte ho:  bash install.sh --user-name \"Jméno Příjmení\""
+fi
+
+if [ "$ADD_MD" = "1" ]; then
+  step "Pokyn v CLAUDE.md"
+  mkdir -p "$TH/.claude"
+  "$VPY" "$DEST/register.py" md "$TH/.claude/CLAUDE.md" "$HERE/claude-md-snippet.md"
+fi
+
+step "Ikona Word-Live (hlídání úkolů v komentářích)"
+CLAUDE_BIN="$("$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import word_live_tray as T; print(T.find_claude() or "")' "$DEST")"
+if [ -n "$CLAUDE_BIN" ]; then c_ok "Claude Code pro úkoly z komentářů: $CLAUDE_BIN"
+else c_warn "Claude Code nebyl nalezen – úkoly z komentářů nepůjde spouštět (nainstalujte aplikaci Claude nebo Claude Code CLI)."; fi
+if [ "$AUTOSTART" = "1" ] && [ "$TH" = "$HOME" ]; then
+  "$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import word_live_tray as T; T.set_autostart(True)' "$DEST"
+  c_ok "spouští se po přihlášení (vypnout v menu ikony)"
+fi
+if [ "$TH" = "$HOME" ]; then
+  nohup "$VPY" "$DEST/word_live_tray.py" >/dev/null 2>&1 &
+  c_ok "ikona spuštěna (lišta nabídek nahoře); ruční spuštění: $DEST/Word-Live.command"
+fi
+
+printf '\n\033[32mHotovo.\033[0m Spusťte NOVOU session Claude Code (aplikace Claude → Code, nebo „claude“ v Terminálu).\n'
+echo "Při prvním použití macOS požádá, aby aplikace Claude směla ovládat Microsoft Word – povolte."
+echo "Vyzkoušejte: „Jaké dokumenty mám otevřené ve Wordu?“"
+echo "Úplný test všech funkcí (vytvoří a zase zavře zkušební dokument):  $VPY $DEST/selftest_mac.py"

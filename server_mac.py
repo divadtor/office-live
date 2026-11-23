@@ -1,0 +1,1089 @@
+# -*- coding: utf-8 -*-
+"""
+word-live (macOS) – MCP server pro Claude Code, který pracuje s dokumenty otevřenými
+v Microsoft Wordu pro Mac přes AppleScript (osascript). Stejné názvy nástrojů jako verze pro Windows.
+
+Rozdíly proti Windows (omezení AppleScriptu Wordu pro Mac):
+- odpověď na komentář se vytvoří jako nový komentář u stejného textu („↳ …“), řešení komentářů
+  (Vyřešit) není dostupné,
+- úpravy nejdou sloučit do jednoho kroku Zpět,
+- autor sledovaných změn: server zkusí dočasně nastavit jméno uživatele ve Wordu na „Claude<iniciály>“
+  (ClaudeMS, při shodě v dokumentu ClaudeMS2 …);
+  pokud Word bere jméno z účtu Office, zůstane autorem uživatel.
+Při prvním použití macOS požádá o povolení „ovládat Microsoft Word“ – je nutné povolit.
+
+STAV: beta – napsáno a zkontrolováno ve Windows, ověřit na Macu skriptem selftest_mac.py.
+"""
+import atexit
+import json
+import os
+import re
+import subprocess
+import time
+import unicodedata
+
+try:  # mcp >= 2
+    from mcp.server.mcpserver import MCPServer as FastMCP
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP
+
+__version__ = "1.6.1"
+MAX_TEXT = 4000
+US, RS = "\x1f", "\x1e"
+
+mcp = FastMCP(
+    "word-live",
+    instructions=(
+        "Nástroje pro práci s dokumenty otevřenými v Microsoft Wordu pro Mac. "
+        "Postup: word_list_documents → word_outline / word_read → úprava. "
+        "Odstavce se adresují indexem z word_read; po vložení/smazání odstavců se indexy posunou, "
+        "proto před další úpravou znovu načti. Úpravy jsou standardně sledované změny s autorem "
+        "Claude<iniciály uživatele> (např. ClaudeMS; při shodě iniciál v dokumentu s číslem ClaudeMS2) – "
+        "jméno přiděluje server, zjistíš ho ve word_list_documents (pole agent). V dokumentu může pracovat "
+        "více lidí a jejich agentů: komentáře adresované jinému agentovi (@ClaudeXY) nezpracovávej a cizí "
+        "sledované změny bez pokynu nepřijímej ani neodmítej. "
+        "Souběžná práce: lidé a jiní agenti mohou psát současně – před úpravou odstavce předej jeho text "
+        "z word_read v parametru `expect`; když se mezitím změnil, server úpravu odmítne a ty text načti znovu. "
+        "Úkoly zadané v komentářích (@ClaudeXY) vypíše word_list_tasks; odpovědi do vlákna začínej značkou "
+        "⏳ (pracuji) / ✅ (hotovo) / ❓ (dotaz na zadavatele) / ❌ (nepodařilo se) a jménem agenta. "
+        "Dokument neukládej, pokud o to uživatel výslovně nepožádá."
+    ),
+)
+
+# ---------------------------------------------------------------- AppleScript
+
+HEAD = r'''
+on run argv
+  set US to character id 31
+  set RS to character id 30
+  if application "Microsoft Word" is not running then error "WORD_NOT_RUNNING"
+  tell application "Microsoft Word"
+    if (count of documents) = 0 then error "NO_DOCUMENTS"
+    set docName to item 1 of argv
+    if docName is "" then
+      set d to active document
+    else
+      set d to document docName
+    end if
+'''
+TAIL = r'''
+  end tell
+end run
+'''
+# společné pomocné bloky (vkládají se do skriptů)
+AUTHOR_ON = r'''
+    set oldUser to missing value
+    try
+      set oldUser to user name
+      set user name to "__AGENT__"
+    end try
+    set oldTrack to track revisions of d
+    set track revisions of d to ((item 2 of argv) is "true")
+'''
+AUTHOR_OFF = r'''
+    set track revisions of d to oldTrack
+    try
+      if oldUser is not missing value then set user name to oldUser
+    end try
+'''
+
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(HERE, "state")            # sdílený stav s ikonou Word-Live (pozastavení, aktivita)
+PAUSE_FLAG = os.path.join(STATE, "paused")
+
+
+def _state_path(name: str) -> str:
+    os.makedirs(STATE, exist_ok=True)
+    return os.path.join(STATE, name)
+
+
+def _activity(doc: str = ""):
+    try:
+        with open(_state_path(f"activity-{os.getpid()}.json"), "w", encoding="utf-8") as f:
+            json.dump({"pid": os.getpid(), "t": time.time(), "doc": doc or "",
+                       "mode": os.environ.get("WORD_LIVE_ROLE") or "interactive"}, f, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+@atexit.register
+def _cleanup():
+    try:
+        os.remove(os.path.join(STATE, f"activity-{os.getpid()}.json"))
+    except Exception:
+        pass
+
+
+def _check_paused():
+    if os.path.exists(PAUSE_FLAG):
+        raise RuntimeError("Word-Live je pozastavený uživatelem (ikona Word-Live) – úpravy dokumentů jsou "
+                           "zablokované, čtení funguje. Pokračovat lze po obnovení v ikoně.")
+
+
+def tool(fn):
+    """Registrace nástroje + zápis chyb do state/server-errors.log."""
+    import functools
+    import traceback
+
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except Exception:
+            try:
+                with open(_state_path("server-errors.log"), "a", encoding="utf-8") as f:
+                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {fn.__name__} {kw}\n{traceback.format_exc()}\n")
+            except Exception:
+                pass
+            raise
+    return mcp.tool()(wrapper)
+
+
+def _osa(body: str, *args, timeout: int = 120, extra: str = "") -> str:
+    script = HEAD + body + TAIL + extra
+    if args:
+        _activity(str(args[0]))
+    if "__AGENT__" in script or body in (SET_STYLE, SAVE):
+        _check_paused()
+    if "__AGENT__" in script:  # jméno agenta Claude<iniciály>[číslo] pro daný dokument (item 1 of argv)
+        script = script.replace("__AGENT__", _agent(str(args[0]) if args else ""))
+    p = subprocess.run(["osascript", "-", *[str(a) for a in args]], input=script, capture_output=True,
+                       text=True, encoding="utf-8", timeout=timeout)
+    if p.returncode != 0:
+        err = (p.stderr or "").strip()
+        if "WORD_NOT_RUNNING" in err:
+            raise RuntimeError("Word neběží. Otevři dokument ve Wordu a zkus to znovu.")
+        if "NO_DOCUMENTS" in err:
+            raise RuntimeError("Ve Wordu není otevřený žádný dokument.")
+        if "-1743" in err or "Not authorized" in err:
+            raise RuntimeError("macOS nepovolil ovládání Wordu. Povolte ho v Nastavení systému → "
+                               "Soukromí a zabezpečení → Automatizace (aplikace Claude / Terminál → Microsoft Word).")
+        raise RuntimeError("AppleScript: " + err[-600:])
+    out = p.stdout
+    return out[:-1] if out.endswith("\n") else out
+
+
+# ---------------------------------------------------------------- jméno agenta
+# Pravidlo: agent vystupuje ve Wordu jako „Claude<iniciály uživatele>“ (Martin Sirový → ClaudeMS).
+# Když v dokumentu už stejné jméno používá agent jiného uživatele, přidá se číslo (ClaudeMS2 …).
+# Přidělená jména se pamatují v dokumentu (proměnná dokumentu REGISTRY), stejně jako ve verzi pro Windows.
+# Ruční nastavení: config.json vedle serveru: {"user_name": "Jméno Příjmení", "agent_name": "ClaudeXY"}.
+
+REGISTRY = "word-live.agents"
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.json")
+TITLES = {"ing", "mgr", "bc", "doc", "prof", "phd", "dr", "rndr", "judr", "mudr", "phdr", "csc", "drsc",
+          "dipl", "msc", "ba", "ma", "mba", "dis", "paeddr", "ingarch", "arch"}
+
+AGENT_INFO = r'''
+    set un to ""
+    try
+      set un to user name
+    end try
+    set rv to ""
+    try
+      set rv to variable value of variable "word-live.agents" of d
+    end try
+    set au to {}
+    if (item 2 of argv) is "1" then
+      try
+        set au to au & (get author of every revision of d)
+      end try
+      try
+        set au to au & (get author of every Word comment of d)
+      end try
+    end if
+    set AppleScript's text item delimiters to US
+    return un & RS & rv & RS & (au as string)
+'''
+SET_REGISTRY = r'''
+    try
+      set variable value of variable "word-live.agents" of d to (item 2 of argv)
+    on error
+      make new variable at d with properties {name:"word-live.agents", variable value:(item 2 of argv)}
+    end try
+    return "ok"
+'''
+
+
+def _config() -> dict:
+    try:
+        with open(CONFIG, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _ascii(s: str) -> str:
+    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+
+
+def _initials(name: str) -> str:
+    """„Ing. Martin Sirový, Ph.D.“ → „MS“ (první písmeno jména a příjmení, bez titulů a diakritiky)."""
+    name = name.split(",")[0]
+    words = []
+    for w in re.split(r"\s+", _ascii(name)):
+        key = re.sub(r"[^A-Za-z]", "", w).lower()
+        if not key or key in TITLES or (w.endswith(".") and len(key) <= 5):
+            continue
+        words.append(re.sub(r"[^A-Za-z]", "", w))
+    if not words:
+        return ""
+    return (words[0][0] + (words[-1][0] if len(words) > 1 else "")).upper()
+
+
+def _parse_registry(raw: str) -> dict:
+    out = {}
+    for part in (raw or "").split(";"):
+        if "=" in part:
+            k, v = part.split("=", 1)
+            out[k.strip()] = v.strip()
+    return out
+
+
+def _agent_state(doc: str, scan: bool = True):
+    un, rv, au = (_osa(AGENT_INFO, doc, "1" if scan else "0").split(RS) + ["", "", ""])[:3]
+    return un.strip(), _parse_registry(rv), {a for a in au.split(US) if a}
+
+
+def _owner(word_user: str) -> str:
+    name = (_config().get("user_name") or "").strip()
+    if not name and word_user and not word_user.lower().startswith("claude"):
+        name = word_user
+    if not name:
+        try:  # celé jméno účtu macOS
+            name = subprocess.run(["id", "-F"], capture_output=True, text=True).stdout.strip()
+        except Exception:
+            name = ""
+    return name or os.environ.get("USER", "uživatel")
+
+
+def _agent(doc: str, register: bool = True, state=None) -> str:
+    """Jméno agenta pro dokument podle pravidla Claude<iniciály>[číslo]."""
+    un, reg, authors = state or _agent_state(doc)
+    owner = _owner(un)
+    for k, v in reg.items():
+        if v == owner:
+            return k
+    name = (_config().get("agent_name") or "").strip()
+    if not name:
+        base = "Claude" + (_initials(owner) or "X")
+        taken = set(reg) | {a for a in authors if a.startswith(base)}
+        name, n = base, 1
+        while name in taken:
+            n += 1
+            name = f"{base}{n}"
+    if register:
+        reg[name] = owner
+        val = ";".join(f"{k}={v.replace(';', ',').replace('=', '-')}" for k, v in reg.items())
+        try:
+            _osa(SET_REGISTRY, doc, val)
+        except Exception:
+            pass  # jméno se použije i bez zápisu do registru
+    return name
+
+
+def _same_person(a: str, b: str) -> bool:
+    def words(s):
+        return {w for w in re.findall(r"[a-z]+", _ascii(s or "").lower()) if w not in TITLES}
+    wa, wb = words(a), words(b)
+    return bool(wa) and wa == wb
+
+
+def _is_owner(author: str, owner: str) -> bool:
+    aliases = _config().get("owner_aliases") or []
+    return _same_person(author, owner) or any(_same_person(author, x) for x in aliases)
+
+
+# úkoly v komentářích – stejná pravidla jako ve verzi pro Windows (viz server.py)
+MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK = "⏳", "✅", "❌", "✋", "❓"
+
+
+def _mentions(text: str, agent: str, by_owner: bool) -> bool:
+    if re.search(rf"@{re.escape(agent)}(?![A-Za-z0-9])", text or "", re.I):
+        return True
+    return by_owner and bool(re.search(r"@Claude(?![A-Za-z0-9])", text or "", re.I))
+
+
+def _task_state(msgs: list[dict], agent: str, owner: str):
+    pending, state = None, None
+    engaged = False       # agent už ve vlákně odpovídal → další zpráva vlastníka = pokračování konverzace
+    requesters = set()
+    marks = (MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK)
+    for i, m in enumerate(msgs):
+        t = (m["text"] or "").lstrip().removeprefix("↳").lstrip()
+        if m["author"] == agent or re.match(rf"[{''.join(marks)}]️?\s*{re.escape(agent)}:", t):
+            engaged = True
+            if pending is None:
+                continue
+            if t.startswith((MARK_DONE, MARK_FAIL, MARK_ASK)):
+                pending, state = None, None
+            elif t.startswith(MARK_START):
+                state = "in_progress"
+            elif t.startswith(MARK_WAIT):
+                state = "waiting_approval"
+            continue
+        if re.search(r"@Claude[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
+            continue  # zpráva výslovně pro jiného agenta
+        by_owner = _is_owner(m["author"], owner)
+        follow_up = engaged and (by_owner or m["author"] in requesters)
+        if _mentions(m["text"], agent, by_owner) or follow_up:
+            pending, state = i, ("new" if by_owner else "needs_approval")
+            requesters.add(m["author"])
+    return state, pending
+
+
+def _norm_text(t: str) -> str:
+    return re.sub(r"\s+", " ", _clean(t)).strip()
+
+
+def _check_expect(actual: str, expect: str, where: str):
+    if not expect:
+        return
+    a, e = _norm_text(actual), _norm_text(expect)
+    if a == e or (len(e) >= MAX_TEXT - 100 and a.startswith(e[:MAX_TEXT - 200])):
+        return
+    raise RuntimeError(f"{where} se od načtení změnil (někdo v něm mezitím psal) – nic jsem nepřepsal. "
+                       f"Načti ho znovu a úpravu zopakuj. Aktuální text: {_clean(actual)[:1500]}")
+
+
+def _rows(out: str) -> list[list[str]]:
+    return [r.split(US) for r in out.split(RS)] if out else []
+
+
+def _clean(t: str) -> str:
+    t = t or ""
+    while t.endswith("\r\x07"):
+        t = t[:-2]
+    return t.replace("\r\x07", " | ").replace("\x07", "").replace("\r", "").replace("\x0b", "\n").strip()
+
+
+def _b(v) -> str:
+    return "true" if v else "false"
+
+
+HEADING = re.compile(r"(heading|nadpis|überschrift)\s*(\d)", re.I)
+
+
+def _level(style: str):
+    m = HEADING.search(style or "")
+    return int(m.group(2)) if m else None
+
+
+# ---------------------------------------------------------------- dokumenty
+
+LIST_DOCS = r'''
+    set out to {}
+    repeat with i from 1 to count of documents
+      set dd to document i
+      set nc to 0
+      set nr to 0
+      try
+        set nc to count of Word comments of dd
+      end try
+      try
+        set nr to count of revisions of dd
+      end try
+      set end of out to (name of dd) & US & (full name of dd) & US & ((saved of dd) as string) & US & ((track revisions of dd) as string) & US & ((count of paragraphs of dd) as string) & US & (nc as string) & US & (nr as string)
+    end repeat
+    set AppleScript's text item delimiters to RS
+    return (name of active document) & RS & (out as string)
+'''
+
+
+def _list_docs():
+    rows = _rows(_osa(LIST_DOCS, ""))
+    active = rows[0][0] if rows else ""
+    return active, rows[1:]
+
+
+def _resolve(doc: str) -> str:
+    """Vrátí přesný název dokumentu ve Wordu (prázdné = aktivní)."""
+    if not doc:
+        return ""
+    active, rows = _list_docs()
+    names = [r[0] for r in rows]
+    if doc.isdigit() and 1 <= int(doc) <= len(rows):
+        return names[int(doc) - 1]
+    needle = doc.lower()
+    hits = [r[0] for r in rows if needle in r[1].lower() or needle == r[0].lower()]
+    if len(hits) == 1:
+        return hits[0]
+    if not hits:
+        raise RuntimeError(f"Dokument „{doc}“ není otevřený. Otevřené: " + "; ".join(names))
+    raise RuntimeError(f"„{doc}“ odpovídá více dokumentům: " + "; ".join(hits))
+
+
+@tool
+def word_list_documents() -> list[dict]:
+    """Seznam dokumentů otevřených ve Wordu (pořadí, název, cesta, uloženo, sledování změn, aktivní)
+    a `agent` = jméno, pod kterým v dokumentu vystupuješ (Claude<iniciály>[číslo]); `agents` = jména
+    agentů už přidělená v dokumentu a jejich lidé."""
+    active, rows = _list_docs()
+    out = []
+    for k, r in enumerate(rows, 1):
+        item = {"doc": k, "name": r[0], "path": r[1], "saved": r[2] == "true",
+                "track_changes": r[3] == "true", "paragraphs": int(r[4]), "comments": int(r[5]),
+                "revisions": int(r[6]), "active": r[0] == active}
+        try:
+            st = _agent_state(r[0], scan=False)
+            item["agent"], item["agents"] = _agent(r[0], register=False, state=st), st[1]
+        except Exception:
+            pass
+        out.append(item)
+    return out
+
+
+# ---------------------------------------------------------------- čtení
+
+READ = r'''
+    set s to (item 2 of argv) as integer
+    set e to (item 3 of argv) as integer
+    set n to count of paragraphs of d
+    if e > n then set e to n
+    set tb to {}
+    repeat with k from 1 to count of tables of d
+      set tr to text object of table k of d
+      set end of tb to ((start of content of tr) as string) & US & ((end of content of tr) as string)
+    end repeat
+    set out to {}
+    repeat with i from s to e
+      set p to paragraph i of d
+      set r to text object of p
+      set st to ""
+      try
+        set st to name local of (get style of p)
+      on error
+        try
+          set st to (style of p) as string
+        end try
+      end try
+      set ls to ""
+      try
+        set ls to list string of list format of r
+      end try
+      set end of out to (i as string) & US & st & US & ls & US & ((start of content of r) as string) & US & (content of r)
+    end repeat
+    set AppleScript's text item delimiters to "|"
+    set tbs to tb as string
+    set AppleScript's text item delimiters to RS
+    return (n as string) & RS & tbs & RS & (out as string)
+'''
+
+
+def _read(doc: str, start: int, count: int):
+    name = _resolve(doc)
+    out = _osa(READ, name, max(1, start), max(1, start) + count - 1)
+    parts = out.split(RS)
+    total = int(parts[0])
+    tables = []
+    if parts[1]:
+        for t in parts[1].split("|"):
+            a, b = t.split(US)
+            tables.append((int(a), int(b)))
+    paras = []
+    for row in parts[2:]:
+        if not row:
+            continue
+        f = row.split(US, 4)
+        i, st, ls, pos, txt = int(f[0]), f[1], f[2], int(f[3]), f[4] if len(f) > 4 else ""
+        item = {"i": i, "style": st, "text": _clean(txt)[:MAX_TEXT]}
+        lvl = _level(st)
+        if lvl:
+            item["level"] = lvl
+        if ls:
+            item["list"] = ls
+        for k, (a, b) in enumerate(tables, 1):
+            if a <= pos < b:
+                item["table"] = k
+                break
+        paras.append(item)
+    return name, total, paras
+
+
+@tool
+def word_read(doc: str = "", start: int = 1, count: int = 150) -> dict:
+    """Načte odstavce `start`..`start+count-1` (index, styl, úroveň nadpisu, číslování, č. tabulky, text)."""
+    name, total, paras = _read(doc, start, count)
+    return {"doc": name or "(aktivní)", "total_paragraphs": total, "from": start,
+            "to": paras[-1]["i"] if paras else start, "paragraphs": paras}
+
+
+@tool
+def word_outline(doc: str = "") -> list[dict]:
+    """Osnova dokumentu: nadpisy (podle stylu Nadpis/Heading n) s indexem odstavce."""
+    _, total, paras = _read(doc, 1, 100000)
+    return [{"i": p["i"], "level": p["level"], "list": p.get("list", ""), "text": p["text"][:200]}
+            for p in paras if p.get("level")]
+
+
+FIND = r'''
+    set ft to item 2 of argv
+    set mc to (item 3 of argv) is "true"
+    set mx to (item 4 of argv) as integer
+    set docEnd to end of content of text object of d
+    set cur to 0
+    set out to {}
+    repeat while (count of out) < mx and cur < docEnd
+      set r to create range d start cur end docEnd
+      set f to find object of r
+      clear formatting f
+      set ok to execute find f find text ft match case mc wrap find stop
+      if not ok then exit repeat
+      set ps to start of content of r
+      set pidx to count of paragraphs of (create range d start 0 end (ps + 1))
+      set end of out to (pidx as string) & US & (content of text object of paragraph pidx of d)
+      set cur to end of content of r
+    end repeat
+    set AppleScript's text item delimiters to RS
+    return out as string
+'''
+
+
+@tool
+def word_find(text: str, doc: str = "", match_case: bool = False, max_hits: int = 20) -> list[dict]:
+    """Najde výskyty textu a vrátí indexy odstavců s kontextem."""
+    out = _osa(FIND, _resolve(doc), text, _b(match_case), max_hits)
+    return [{"i": int(r[0]), "paragraph": _clean(r[1])[:300]} for r in _rows(out)]
+
+
+SELECTION = r'''
+    set sel to selection
+    set s to selection start of sel
+    set e to selection end of sel
+    set a to count of paragraphs of (create range d start 0 end (s + 1))
+    set b to count of paragraphs of (create range d start 0 end (e + 1))
+    set t to ""
+    try
+      set t to content of sel
+    end try
+    return (a as string) & US & (b as string) & US & ((s = e) as string) & US & t
+'''
+
+
+@tool
+def word_get_selection(doc: str = "") -> dict:
+    """Co má uživatel ve Wordu právě označené (text a rozsah odstavců)."""
+    f = _osa(SELECTION, _resolve(doc)).split(US, 3)
+    return {"text": _clean(f[3] if len(f) > 3 else "")[:MAX_TEXT], "from_paragraph": int(f[0]),
+            "to_paragraph": int(f[1]), "collapsed": f[2] == "true"}
+
+
+READ_TABLE = r'''
+    set t to table ((item 2 of argv) as integer) of d
+    set nr to number of rows of t
+    set nc to number of columns of t
+    set out to {}
+    repeat with r from 1 to nr
+      set rowv to {}
+      repeat with c from 1 to nc
+        set v to ""
+        try
+          set v to content of text object of (get cell from table t row r column c)
+        end try
+        set end of rowv to v
+      end repeat
+      set AppleScript's text item delimiters to US
+      set end of out to rowv as string
+    end repeat
+    set ts to start of content of text object of t
+    set fp to count of paragraphs of (create range d start 0 end (ts + 1))
+    set AppleScript's text item delimiters to RS
+    return (fp as string) & RS & (out as string)
+'''
+
+
+@tool
+def word_read_table(table: int, doc: str = "") -> dict:
+    """Načte tabulku (číslováno od 1 v pořadí dokumentu) jako matici textů."""
+    parts = _osa(READ_TABLE, _resolve(doc), table).split(RS)
+    return {"table": table, "first_paragraph": int(parts[0]),
+            "rows": [[_clean(c) for c in r.split(US)] for r in parts[1:]]}
+
+
+LIST_COMMENTS = r'''
+    set out to {}
+    repeat with k from 1 to count of Word comments of d
+      set c to Word comment k of d
+      set ct to ""
+      try
+        set ct to content of (comment text of c)
+      on error
+        try
+          set ct to (comment text of c) as string
+        end try
+      end try
+      set sc to ""
+      set pidx to 0
+      set sS to -1
+      set sE to -1
+      try
+        set sr to scope of c
+        set sc to content of sr
+        set sS to start of content of sr
+        set sE to end of content of sr
+        set pidx to count of paragraphs of (create range d start 0 end ((start of content of sr) + 1))
+      end try
+      set end of out to (k as string) & US & (author of c) & US & ct & US & sc & US & (pidx as string) & US & (sS as string) & US & (sE as string)
+    end repeat
+    set AppleScript's text item delimiters to RS
+    return out as string
+'''
+
+
+@tool
+def word_list_comments(doc: str = "", include_resolved: bool = False) -> list[dict]:
+    """Komentáře v dokumentu: číslo, autor, text, komentovaný text, odstavec.
+    (Na Macu nejsou dostupné stavy „vyřešeno“ ani vlákna odpovědí – vrací všechny komentáře.)"""
+    return [{k: v for k, v in c.items() if k not in ("start", "end")} for c in _comments(_resolve(doc))]
+
+
+def _comments(name: str) -> list[dict]:
+    out = _osa(LIST_COMMENTS, name)
+    res = []
+    for r in _rows(out):
+        r = r + ["-1", "-1"]
+        res.append({"comment": int(r[0]), "author": r[1], "text": _clean(r[2]), "scope": _clean(r[3])[:1500],
+                    "paragraph": int(r[4]), "resolved": None, "replies": [],
+                    "start": int(r[5] or -1), "end": int(r[6] or -1)})
+    return res
+
+
+def _threads(comments: list[dict]) -> list[list[dict]]:
+    """Na Macu nejsou vlákna dostupná – vlákno = komentáře u stejného textu (stejný rozsah), v pořadí."""
+    groups: dict = {}
+    for c in comments:
+        key = (c["start"], c["end"]) if c["start"] >= 0 else ("k", c["comment"])
+        groups.setdefault(key, []).append(c)
+    return list(groups.values())
+
+
+@tool
+def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
+    """Úkoly pro tohoto agenta zadané v komentářích (zmínka @Claude<iniciály>, od vlastníka i obecné @Claude).
+    `doc` prázdné = všechny otevřené dokumenty. Stav: new, needs_approval (zadal někdo jiný – odpověz ✋
+    a počkej na „@agent ok“ od vlastníka), waiting_approval, in_progress (⏳). Na Macu je vlákno skupina
+    komentářů u stejného textu; „vyřešeno“ není dostupné."""
+    names = [_resolve(doc)] if doc else [r[0] for r in _list_docs()[1]]
+    out = []
+    for name in names:
+        try:
+            comments = _comments(name)
+        except Exception:
+            continue
+        if not comments:
+            continue
+        st = _agent_state(name, scan=False)
+        agent = _agent(name, register=False, state=st)
+        owner = _owner(st[0])
+        for th in _threads(comments):
+            msgs = [{"author": c["author"], "text": c["text"]} for c in th]
+            state, i = _task_state(msgs, agent, owner)
+            if state is None and not include_done:
+                continue
+            root = th[0]
+            out.append({
+                "doc": name, "path": name, "agent": agent, "owner": owner,
+                "comment": root["comment"], "comment_text": root["text"][:120], "status": state or "done",
+                "requested_by": msgs[i]["author"] if i is not None else "",
+                "request": msgs[i]["text"] if i is not None else "",
+                "message": i,
+                "scope": root["scope"], "paragraph": root["paragraph"], "thread": msgs, "resolved": None,
+            })
+    return out
+
+
+LIST_REVISIONS = r'''
+    set out to {}
+    repeat with k from 1 to count of revisions of d
+      set rv to revision k of d
+      set tx to ""
+      set pidx to 0
+      try
+        set rr to text object of rv
+        set tx to content of rr
+        set pidx to count of paragraphs of (create range d start 0 end ((start of content of rr) + 1))
+      end try
+      set ty to ""
+      try
+        set ty to (revision type of rv) as string
+      end try
+      set end of out to (k as string) & US & (author of rv) & US & ty & US & tx & US & (pidx as string)
+    end repeat
+    set AppleScript's text item delimiters to RS
+    return out as string
+'''
+
+
+@tool
+def word_list_revisions(doc: str = "", author: str = "") -> list[dict]:
+    """Sledované změny v dokumentu (číslo, autor, typ, text, odstavec); volitelně jen od autora."""
+    out = _osa(LIST_REVISIONS, _resolve(doc))
+    res = [{"revision": int(r[0]), "author": r[1], "type": r[2], "text": _clean(r[3])[:300],
+            "paragraph": int(r[4])} for r in _rows(out)]
+    return [r for r in res if not author or r["author"] == author]
+
+
+# ---------------------------------------------------------------- úpravy
+
+BOLD_RE = re.compile(r"\*\*(.+?)\*\*", re.S)
+
+
+def _split_bold(text: str):
+    """'a **b** c' -> ('a b c', ['b'])"""
+    bolds = [m.group(1) for m in BOLD_RE.finditer(text)]
+    plain = BOLD_RE.sub(lambda m: m.group(1), text)
+    return plain.replace("\n", "\x0b"), bolds
+
+
+# argv: 1 doc, 2 track, 3 odstavec/pozice ..., poslední = tučné úseky oddělené US
+APPLY_BOLD = r'''
+on applyBold(d, rr, boldList)
+  tell application "Microsoft Word"
+    set s0 to start of content of rr
+    set e0 to end of content of rr
+    try
+      set bold of font object of rr to false
+    end try
+    repeat with b in boldList
+      if (b as string) is not "" then
+        set r2 to create range d start s0 end e0
+        set f to find object of r2
+        clear formatting f
+        if (execute find f find text (b as string) match case true wrap find stop) then
+          set bold of font object of r2 to true
+        end if
+      end if
+    end repeat
+  end tell
+end applyBold
+'''
+
+REPLACE_PARA = AUTHOR_ON + r'''
+    set i to (item 3 of argv) as integer
+    set newText to item 4 of argv
+    set AppleScript's text item delimiters to US
+    set boldList to text items of (item 5 of argv)
+    set r to text object of paragraph i of d
+    set s to start of content of r
+    set e to (end of content of r) - 1
+    if e < s then set e to s
+    set rr to create range d start s end e
+    set content of rr to newText
+    set r to text object of paragraph i of d
+    my applyBold(d, r, boldList)
+''' + AUTHOR_OFF + r'''
+    return content of text object of paragraph i of d
+'''
+
+
+def _osa_edit(body: str, *args) -> str:
+    # pomocný handler applyBold musí stát mimo „on run“
+    return _osa(body, *args, extra=APPLY_BOLD)
+
+
+@tool
+def word_replace_paragraph(paragraph: int, text: str, doc: str = "", track_changes: bool = True,
+                           expect: str = "") -> dict:
+    """Nahradí text odstavce (formát odstavce zůstane). `**text**` = tučně, `\\n` = zalomení řádku.
+    `expect` = text odstavce z word_read – když se mezitím změnil, úprava se odmítne."""
+    name = _resolve(doc)
+    if expect:
+        _check_expect(_read(name, paragraph, 1)[2][0]["text"], expect, f"Odstavec {paragraph}")
+    plain, bolds = _split_bold(text)
+    out = _osa_edit(REPLACE_PARA, name, _b(track_changes), paragraph, plain, US.join(bolds))
+    return {"i": paragraph, "text": _clean(out)}
+
+
+REPLACE_TEXT = AUTHOR_ON + r'''
+    set ft to item 3 of argv
+    set rt to item 4 of argv
+    set pidx to (item 5 of argv) as integer
+    set allOcc to (item 6 of argv) is "true"
+    set mc to (item 7 of argv) is "true"
+    set AppleScript's text item delimiters to US
+    set boldList to text items of (item 8 of argv)
+    if pidx > 0 then
+      set sr to text object of paragraph pidx of d
+    else
+      set sr to text object of d
+    end if
+    set cur to start of content of sr
+    set n to 0
+    repeat
+      set lim to end of content of sr
+      if cur >= lim then exit repeat
+      set r to create range d start cur end lim
+      set f to find object of r
+      clear formatting f
+      if not (execute find f find text ft match case mc wrap find stop) then exit repeat
+      set s to start of content of r
+      set content of r to rt
+      set nr to create range d start s end (s + (length of rt))
+      my applyBold(d, nr, boldList)
+      set n to n + 1
+      set cur to end of content of nr
+      if pidx > 0 then set sr to text object of paragraph pidx of d
+      if pidx = 0 then set sr to text object of d
+      if not allOcc then exit repeat
+    end repeat
+''' + AUTHOR_OFF + r'''
+    return n as string
+'''
+
+
+@tool
+def word_replace_text(find: str, replace: str, doc: str = "", paragraph: int = 0, all_occurrences: bool = False,
+                      match_case: bool = True, track_changes: bool = True) -> dict:
+    """Najde a nahradí text (volitelně jen v odstavci `paragraph`). Vrací počet náhrad."""
+    plain, bolds = _split_bold(replace)
+    out = _osa_edit(REPLACE_TEXT, _resolve(doc), _b(track_changes), find, plain, paragraph,
+                    _b(all_occurrences), _b(match_case), US.join(bolds))
+    return {"replaced": int(out or 0)}
+
+
+INSERT = AUTHOR_ON + r'''
+    set i to (item 3 of argv) as integer
+    set st to item 4 of argv
+    set AppleScript's text item delimiters to RS
+    set texts to text items of (item 5 of argv)
+    set boldSets to text items of (item 6 of argv)
+    set made to {}
+    set cur to i
+    repeat with k from 1 to count of texts
+      if cur = 0 then
+        insert paragraph before (text object of paragraph 1 of d)
+        set cur to 1
+      else
+        insert paragraph after (text object of paragraph cur of d)
+        set cur to cur + 1
+      end if
+      set r to text object of paragraph cur of d
+      set rr to create range d start (start of content of r) end ((end of content of r) - 1)
+      set content of rr to (item k of texts)
+      set AppleScript's text item delimiters to US
+      my applyBold(d, text object of paragraph cur of d, text items of (item k of boldSets))
+      set AppleScript's text item delimiters to RS
+      if st is not "" then set style of paragraph cur of d to st
+      set end of made to (cur as string)
+    end repeat
+''' + AUTHOR_OFF + r'''
+    set AppleScript's text item delimiters to US
+    return made as string
+'''
+
+
+@tool
+def word_insert_paragraphs(after: int, paragraphs: list[str], doc: str = "", style: str = "",
+                           track_changes: bool = True) -> dict:
+    """Vloží odstavce za odstavec `after` (0 = na začátek). Styl převezme z odstavce `after`,
+    nebo použije `style` (název stylu, např. 'Heading 2' / 'Nadpis 2')."""
+    split = [_split_bold(t) for t in paragraphs]
+    out = _osa_edit(INSERT, _resolve(doc), _b(track_changes), after, style,
+                    RS.join(p for p, _ in split), RS.join(US.join(b) for _, b in split))
+    return {"inserted_paragraphs": [int(x) for x in out.split(US) if x]}
+
+
+DELETE = AUTHOR_ON + r'''
+    set a to (item 3 of argv) as integer
+    set b to (item 4 of argv) as integer
+    set rr to create range d start (start of content of text object of paragraph a of d) end (end of content of text object of paragraph b of d)
+    set content of rr to ""
+''' + AUTHOR_OFF + r'''
+    return "ok"
+'''
+
+
+@tool
+def word_delete_paragraphs(first: int, last: int = 0, doc: str = "", track_changes: bool = True,
+                           expect: str = "") -> dict:
+    """Smaže odstavce `first`..`last` (last=0 → jen jeden). `expect` = text prvního mazaného odstavce."""
+    name = _resolve(doc)
+    if expect:
+        _check_expect(_read(name, first, 1)[2][0]["text"], expect, f"Odstavec {first}")
+    _osa(DELETE, name, _b(track_changes), first, last or first)
+    return {"deleted": [first, last or first]}
+
+
+SET_STYLE = r'''
+    set a to (item 2 of argv) as integer
+    set b to (item 3 of argv) as integer
+    repeat with i from a to b
+      set style of paragraph i of d to (item 4 of argv)
+    end repeat
+    return "ok"
+'''
+
+
+@tool
+def word_set_style(first: int, style: str, last: int = 0, doc: str = "") -> dict:
+    """Nastaví styl odstavců `first`..`last`."""
+    _osa(SET_STYLE, _resolve(doc), first, last or first, style)
+    return {"styled": [first, last or first], "style": style}
+
+
+SET_CELL = AUTHOR_ON + r'''
+    set t to table ((item 3 of argv) as integer) of d
+    set c to get cell from table t row ((item 4 of argv) as integer) column ((item 5 of argv) as integer)
+    set r to text object of c
+    set rr to create range d start (start of content of r) end ((end of content of r) - 1)
+    set content of rr to (item 6 of argv)
+    set AppleScript's text item delimiters to US
+    my applyBold(d, text object of c, text items of (item 7 of argv))
+''' + AUTHOR_OFF + r'''
+    return content of text object of c
+'''
+
+
+@tool
+def word_set_table_cell(table: int, row: int, column: int, text: str, doc: str = "",
+                        track_changes: bool = True, expect: str = "") -> dict:
+    """Přepíše text buňky tabulky (`**tučně**` podporováno). `expect` = původní text buňky z word_read_table."""
+    name = _resolve(doc)
+    if expect:
+        rows = word_read_table(table, doc=name)["rows"]
+        _check_expect(rows[row - 1][column - 1], expect, f"Buňka [{row},{column}] tabulky {table}")
+    plain, bolds = _split_bold(text)
+    out = _osa_edit(SET_CELL, name, _b(track_changes), table, row, column, plain, US.join(bolds))
+    return {"table": table, "row": row, "column": column, "text": _clean(out)}
+
+
+ADD_ROW = AUTHOR_ON + r'''
+    set t to table ((item 3 of argv) as integer) of d
+    set ar to (item 4 of argv) as integer
+    set nr to number of rows of t
+    if ar = 0 or ar > nr then set ar to nr
+    set oldS to selection start of selection
+    set oldE to selection end of selection
+    select (text object of (get cell from table t row ar column 1))
+    insert rows selection position below number of rows 1
+    set newRow to ar + 1
+    set AppleScript's text item delimiters to RS
+    set vals to text items of (item 5 of argv)
+    repeat with k from 1 to count of vals
+      try
+        set c to get cell from table t row newRow column k
+        set r to text object of c
+        set content of (create range d start (start of content of r) end ((end of content of r) - 1)) to (item k of vals)
+      end try
+    end repeat
+    try
+      select (create range d start oldS end oldE)
+    end try
+''' + AUTHOR_OFF + r'''
+    return newRow as string
+'''
+
+
+@tool
+def word_add_table_row(table: int, cells: list[str], after_row: int = 0, doc: str = "",
+                       track_changes: bool = True) -> dict:
+    """Přidá řádek do tabulky za `after_row` (0 = na konec) a vyplní buňky."""
+    out = _osa(ADD_ROW, _resolve(doc), _b(track_changes), table, after_row,
+               RS.join(c.replace("**", "") for c in cells))
+    return {"table": table, "row": int(out)}
+
+
+ADD_COMMENT = r'''
+    set oldUser to missing value
+    try
+      set oldUser to user name
+      set user name to "__AGENT__"
+    end try
+    set pidx to (item 2 of argv) as integer
+    set an to item 3 of argv
+    set tx to item 4 of argv
+    if pidx > 0 then
+      set sr to text object of paragraph pidx of d
+    else
+      set sr to text object of d
+    end if
+    if an is not "" then
+      set r to create range d start (start of content of sr) end (end of content of sr)
+      set f to find object of r
+      clear formatting f
+      if not (execute find f find text an match case true wrap find stop) then error "Text nenalezen: " & an
+    else
+      set r to create range d start (start of content of sr) end ((end of content of sr) - 1)
+    end if
+    try
+      make new Word comment at r with properties {comment text:tx}
+    on error
+      make new Word comment at d with properties {comment text:tx, scope:r}
+    end try
+    try
+      if oldUser is not missing value then set user name to oldUser
+    end try
+    return "ok"
+'''
+
+
+@tool
+def word_add_comment(text: str, paragraph: int = 0, anchor_text: str = "", doc: str = "") -> dict:
+    """Přidá komentář k odstavci nebo k prvnímu výskytu `anchor_text` (v odstavci, je-li zadán)."""
+    if not paragraph and not anchor_text:
+        raise RuntimeError("Zadej `paragraph` nebo `anchor_text`.")
+    _osa(ADD_COMMENT, _resolve(doc), paragraph, anchor_text, text)
+    return {"comment_added": True}
+
+
+REPLY = r'''
+    set oldUser to missing value
+    try
+      set oldUser to user name
+      set user name to "__AGENT__"
+    end try
+    set c to Word comment ((item 2 of argv) as integer) of d
+    set sr to scope of c
+    set r to create range d start (start of content of sr) end (end of content of sr)
+    try
+      make new Word comment at r with properties {comment text:(item 3 of argv)}
+    on error
+      make new Word comment at d with properties {comment text:(item 3 of argv), scope:r}
+    end try
+    try
+      if oldUser is not missing value then set user name to oldUser
+    end try
+    return "ok"
+'''
+
+
+@tool
+def word_reply_comment(comment: int, text: str, resolve: bool = False, doc: str = "",
+                       comment_text: str = "") -> dict:
+    """Odpoví na komentář (na Macu jako nový komentář „↳ …“ u stejného textu; řešení komentáře není dostupné).
+    `comment_text` = začátek textu komentáře (pojistka, kdyby se číslování posunulo)."""
+    name = _resolve(doc)
+    if comment_text:
+        key = _norm_text(comment_text)[:60]
+        cs = _comments(name)
+        if not any(c["comment"] == comment and _norm_text(c["text"]).startswith(key) for c in cs):
+            hit = [c for c in cs if _norm_text(c["text"]).startswith(key)]
+            if not hit:
+                raise RuntimeError(f"Komentář „{comment_text[:60]}“ už v dokumentu není.")
+            comment = hit[0]["comment"]
+    _osa(REPLY, name, comment, "↳ " + text)
+    return {"replied": comment, "resolved": False,
+            "note": "macOS: odpověď vložena jako nový komentář; označení „vyřešeno“ musí udělat uživatel."}
+
+
+@tool
+def word_resolve_comment(comment: int, doc: str = "") -> dict:
+    """Na Macu není dostupné – AppleScript Wordu neumí označit komentář jako vyřešený."""
+    raise RuntimeError("Na macOS nelze komentář označit jako vyřešený přes AppleScript; udělejte to ve Wordu ručně.")
+
+
+SAVE = r'''
+    save d
+    return full name of d
+'''
+
+
+@tool
+def word_save(doc: str = "") -> dict:
+    """Uloží dokument (jen na výslovný pokyn uživatele)."""
+    return {"saved": _osa(SAVE, _resolve(doc))}
+
+
+if __name__ == "__main__":
+    mcp.run()
