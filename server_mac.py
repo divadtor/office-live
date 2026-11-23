@@ -61,11 +61,11 @@ on run argv
   if application "Microsoft Word" is not running then error "WORD_NOT_RUNNING"
   tell application "Microsoft Word"
     if (count of documents) = 0 then error "NO_DOCUMENTS"
-    set docName to item 1 of argv
-    if docName is "" then
-      set d to active document
+    set wl_docName to item 1 of argv
+    if wl_docName is "" then
+      set wl_d to active document
     else
-      set d to document docName
+      set wl_d to document wl_docName
     end if
 '''
 TAIL = r'''
@@ -81,25 +81,25 @@ end run
 # skriptu je skutečné jméno člověka (state/human.json); když Word právě hlásí jméno „Claude…“, obnoví se
 # na ně místo na jméno agenta.
 USER_ON = r'''
-    set oldUser to missing value
+    set wl_oldUser to missing value
     try
-      set oldUser to user name
-      if oldUser starts with "Claude" and (last item of argv) is not "" then set oldUser to (last item of argv)
+      set wl_oldUser to user name
+      if wl_oldUser starts with "Claude" and (last item of argv) is not "" then set wl_oldUser to (last item of argv)
       set user name to "__AGENT__"
     end try
 '''
 USER_OFF = r'''
     try
-      if oldUser is not missing value then set user name to oldUser
+      if wl_oldUser is not missing value then set user name to wl_oldUser
     end try
 '''
 TRACK_ON = r'''
-    set oldTrack to track revisions of d
-    set track revisions of d to ((item 2 of argv) is "true")
+    set wl_oldTrack to track revisions of wl_d
+    set track revisions of wl_d to ((item 2 of argv) is "true")
 '''
 TRACK_OFF = r'''
     try
-      set track revisions of d to oldTrack
+      set track revisions of wl_d to wl_oldTrack
     end try
 '''
 
@@ -205,31 +205,31 @@ TITLES = {"ing", "mgr", "bc", "doc", "prof", "phd", "dr", "rndr", "judr", "mudr"
           "dipl", "msc", "ba", "ma", "mba", "dis", "paeddr", "ingarch", "arch"}
 
 AGENT_INFO = r'''
-    set un to ""
+    set wl_un to ""
     try
-      set un to user name
+      set wl_un to user name
     end try
-    set rv to ""
+    set wl_rv to ""
     try
-      set rv to variable value of variable "word-live.agents" of d
+      set wl_rv to variable value of variable "word-live.agents" of wl_d
     end try
-    set au to {}
+    set wl_au to {}
     if (item 2 of argv) is "1" then
       try
-        set au to au & (get author of every revision of d)
+        set wl_au to wl_au & (get author of every revision of wl_d)
       end try
       try
-        set au to au & (get author of every Word comment of d)
+        set wl_au to wl_au & (get author of every Word comment of wl_d)
       end try
     end if
     set AppleScript's text item delimiters to wlFieldSep
-    return un & wlRecSep & rv & wlRecSep & (au as string)
+    return wl_un & wlRecSep & wl_rv & wlRecSep & (wl_au as string)
 '''
 SET_REGISTRY = r'''
     try
-      set variable value of variable "word-live.agents" of d to (item 2 of argv)
+      set variable value of variable "word-live.agents" of wl_d to (item 2 of argv)
     on error
-      make new variable at d with properties {name:"word-live.agents", variable value:(item 2 of argv)}
+      make new variable at wl_d with properties {name:"word-live.agents", variable value:(item 2 of argv)}
     end try
     return "ok"
 '''
@@ -427,21 +427,21 @@ def _level(style: str):
 # ---------------------------------------------------------------- dokumenty
 
 LIST_DOCS = r'''
-    set out to {}
-    repeat with i from 1 to count of documents
-      set dd to document i
-      set nc to 0
-      set nr to 0
+    set wl_out to {}
+    repeat with wl_i from 1 to count of documents
+      set wl_dd to document wl_i
+      set wl_nc to 0
+      set wl_nr to 0
       try
-        set nc to count of Word comments of dd
+        set wl_nc to count of Word comments of wl_dd
       end try
       try
-        set nr to count of revisions of dd
+        set wl_nr to count of revisions of wl_dd
       end try
-      set end of out to (name of dd) & wlFieldSep & (full name of dd) & wlFieldSep & ((saved of dd) as string) & wlFieldSep & ((track revisions of dd) as string) & wlFieldSep & ((count of paragraphs of dd) as string) & wlFieldSep & (nc as string) & wlFieldSep & (nr as string)
+      set end of wl_out to (name of wl_dd) & wlFieldSep & (full name of wl_dd) & wlFieldSep & ((saved of wl_dd) as string) & wlFieldSep & ((track revisions of wl_dd) as string) & wlFieldSep & ((count of paragraphs of wl_dd) as string) & wlFieldSep & (wl_nc as string) & wlFieldSep & (wl_nr as string)
     end repeat
     set AppleScript's text item delimiters to wlRecSep
-    return (name of active document) & wlRecSep & (out as string)
+    return (name of active document) & wlRecSep & (wl_out as string)
 '''
 
 
@@ -491,37 +491,37 @@ def word_list_documents() -> list[dict]:
 # ---------------------------------------------------------------- čtení
 
 READ = r'''
-    set s to (item 2 of argv) as integer
-    set e to (item 3 of argv) as integer
-    set n to count of paragraphs of d
-    if e > n then set e to n
-    set tb to {}
-    repeat with k from 1 to count of tables of d
-      set tr to text object of table k of d
-      set end of tb to ((start of content of tr) as string) & wlFieldSep & ((end of content of tr) as string)
+    set wl_s to (item 2 of argv) as integer
+    set wl_e to (item 3 of argv) as integer
+    set wl_n to count of paragraphs of wl_d
+    if wl_e > wl_n then set wl_e to wl_n
+    set wl_tb to {}
+    repeat with wl_k from 1 to count of tables of wl_d
+      set wl_tr to text object of table wl_k of wl_d
+      set end of wl_tb to ((start of content of wl_tr) as string) & wlFieldSep & ((end of content of wl_tr) as string)
     end repeat
-    set out to {}
-    repeat with i from s to e
-      set p to paragraph i of d
-      set r to text object of p
-      set st to ""
+    set wl_out to {}
+    repeat with wl_i from wl_s to wl_e
+      set wl_p to paragraph wl_i of wl_d
+      set wl_r to text object of wl_p
+      set wl_st to ""
       try
-        set st to name local of (get style of p)
+        set wl_st to name local of (get style of wl_p)
       on error
         try
-          set st to (style of p) as string
+          set wl_st to (style of wl_p) as string
         end try
       end try
-      set ls to ""
+      set wl_ls to ""
       try
-        set ls to list string of list format of r
+        set wl_ls to list string of list format of wl_r
       end try
-      set end of out to (i as string) & wlFieldSep & st & wlFieldSep & ls & wlFieldSep & ((start of content of r) as string) & wlFieldSep & (content of r)
+      set end of wl_out to (wl_i as string) & wlFieldSep & wl_st & wlFieldSep & wl_ls & wlFieldSep & ((start of content of wl_r) as string) & wlFieldSep & (content of wl_r)
     end repeat
     set AppleScript's text item delimiters to "|"
-    set tbs to tb as string
+    set wl_tbs to wl_tb as string
     set AppleScript's text item delimiters to wlRecSep
-    return (n as string) & wlRecSep & tbs & wlRecSep & (out as string)
+    return (wl_n as string) & wlRecSep & wl_tbs & wlRecSep & (wl_out as string)
 '''
 
 
@@ -572,25 +572,25 @@ def word_outline(doc: str = "") -> list[dict]:
 
 
 FIND = r'''
-    set ft to item 2 of argv
-    set mc to (item 3 of argv) is "true"
-    set mx to (item 4 of argv) as integer
-    set docEnd to end of content of text object of d
-    set cur to 0
-    set out to {}
-    repeat while (count of out) < mx and cur < docEnd
-      set r to create range d start cur end docEnd
-      set f to find object of r
-      clear formatting f
-      set ok to execute find f find text ft match case mc wrap find stop
-      if not ok then exit repeat
-      set ps to start of content of r
-      set pidx to count of paragraphs of (create range d start 0 end (ps + 1))
-      set end of out to (pidx as string) & wlFieldSep & (content of text object of paragraph pidx of d)
-      set cur to end of content of r
+    set wl_ft to item 2 of argv
+    set wl_mc to (item 3 of argv) is "true"
+    set wl_mx to (item 4 of argv) as integer
+    set wl_docEnd to end of content of text object of wl_d
+    set wl_cur to 0
+    set wl_out to {}
+    repeat while (count of wl_out) < wl_mx and wl_cur < wl_docEnd
+      set wl_r to create range wl_d start wl_cur end wl_docEnd
+      set wl_f to find object of wl_r
+      clear formatting wl_f
+      set wl_ok to execute find wl_f find text wl_ft match case wl_mc wrap find stop
+      if not wl_ok then exit repeat
+      set wl_ps to start of content of wl_r
+      set wl_pidx to count of paragraphs of (create range wl_d start 0 end (wl_ps + 1))
+      set end of wl_out to (wl_pidx as string) & wlFieldSep & (content of text object of paragraph wl_pidx of wl_d)
+      set wl_cur to end of content of wl_r
     end repeat
     set AppleScript's text item delimiters to wlRecSep
-    return out as string
+    return wl_out as string
 '''
 
 
@@ -602,16 +602,16 @@ def word_find(text: str, doc: str = "", match_case: bool = False, max_hits: int 
 
 
 SELECTION = r'''
-    set sel to selection
-    set s to selection start of sel
-    set e to selection end of sel
-    set a to count of paragraphs of (create range d start 0 end (s + 1))
-    set b to count of paragraphs of (create range d start 0 end (e + 1))
-    set t to ""
+    set wl_sel to selection
+    set wl_s to selection start of wl_sel
+    set wl_e to selection end of wl_sel
+    set wl_a to count of paragraphs of (create range wl_d start 0 end (wl_s + 1))
+    set wl_b to count of paragraphs of (create range wl_d start 0 end (wl_e + 1))
+    set wl_t to ""
     try
-      set t to content of sel
+      set wl_t to content of wl_sel
     end try
-    return (a as string) & wlFieldSep & (b as string) & wlFieldSep & ((s = e) as string) & wlFieldSep & t
+    return (wl_a as string) & wlFieldSep & (wl_b as string) & wlFieldSep & ((wl_s = wl_e) as string) & wlFieldSep & wl_t
 '''
 
 
@@ -624,26 +624,26 @@ def word_get_selection(doc: str = "") -> dict:
 
 
 READ_TABLE = r'''
-    set t to table ((item 2 of argv) as integer) of d
-    set nr to number of rows of t
-    set nc to number of columns of t
-    set out to {}
-    repeat with r from 1 to nr
-      set rowv to {}
-      repeat with c from 1 to nc
-        set v to ""
+    set wl_t to table ((item 2 of argv) as integer) of wl_d
+    set wl_nr to number of rows of wl_t
+    set wl_nc to number of columns of wl_t
+    set wl_out to {}
+    repeat with wl_r from 1 to wl_nr
+      set wl_rowv to {}
+      repeat with wl_c from 1 to wl_nc
+        set wl_v to ""
         try
-          set v to content of text object of (get cell from table t row r column c)
+          set wl_v to content of text object of (get cell from table wl_t row wl_r column wl_c)
         end try
-        set end of rowv to v
+        set end of wl_rowv to wl_v
       end repeat
       set AppleScript's text item delimiters to wlFieldSep
-      set end of out to rowv as string
+      set end of wl_out to wl_rowv as string
     end repeat
-    set ts to start of content of text object of t
-    set fp to count of paragraphs of (create range d start 0 end (ts + 1))
+    set wl_ts to start of content of text object of wl_t
+    set wl_fp to count of paragraphs of (create range wl_d start 0 end (wl_ts + 1))
     set AppleScript's text item delimiters to wlRecSep
-    return (fp as string) & wlRecSep & (out as string)
+    return (wl_fp as string) & wlRecSep & (wl_out as string)
 '''
 
 
@@ -656,32 +656,32 @@ def word_read_table(table: int, doc: str = "") -> dict:
 
 
 LIST_COMMENTS = r'''
-    set out to {}
-    repeat with k from 1 to count of Word comments of d
-      set c to Word comment k of d
-      set ct to ""
+    set wl_out to {}
+    repeat with wl_k from 1 to count of Word comments of wl_d
+      set wl_c to Word comment wl_k of wl_d
+      set wl_ct to ""
       try
-        set ct to content of (comment text of c)
+        set wl_ct to content of (comment text of wl_c)
       on error
         try
-          set ct to (comment text of c) as string
+          set wl_ct to (comment text of wl_c) as string
         end try
       end try
-      set sc to ""
-      set pidx to 0
-      set sS to -1
-      set sE to -1
+      set wl_sc to ""
+      set wl_pidx to 0
+      set wl_sS to -1
+      set wl_sE to -1
       try
-        set sr to scope of c
-        set sc to content of sr
-        set sS to start of content of sr
-        set sE to end of content of sr
-        set pidx to count of paragraphs of (create range d start 0 end ((start of content of sr) + 1))
+        set wl_sr to scope of wl_c
+        set wl_sc to content of wl_sr
+        set wl_sS to start of content of wl_sr
+        set wl_sE to end of content of wl_sr
+        set wl_pidx to count of paragraphs of (create range wl_d start 0 end ((start of content of wl_sr) + 1))
       end try
-      set end of out to (k as string) & wlFieldSep & (author of c) & wlFieldSep & ct & wlFieldSep & sc & wlFieldSep & (pidx as string) & wlFieldSep & (sS as string) & wlFieldSep & (sE as string)
+      set end of wl_out to (wl_k as string) & wlFieldSep & (author of wl_c) & wlFieldSep & wl_ct & wlFieldSep & wl_sc & wlFieldSep & (wl_pidx as string) & wlFieldSep & (wl_sS as string) & wlFieldSep & (wl_sE as string)
     end repeat
     set AppleScript's text item delimiters to wlRecSep
-    return out as string
+    return wl_out as string
 '''
 
 
@@ -748,24 +748,24 @@ def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
 
 
 LIST_REVISIONS = r'''
-    set out to {}
-    repeat with k from 1 to count of revisions of d
-      set rv to revision k of d
-      set tx to ""
-      set pidx to 0
+    set wl_out to {}
+    repeat with wl_k from 1 to count of revisions of wl_d
+      set wl_rv to revision wl_k of wl_d
+      set wl_tx to ""
+      set wl_pidx to 0
       try
-        set rr to text object of rv
-        set tx to content of rr
-        set pidx to count of paragraphs of (create range d start 0 end ((start of content of rr) + 1))
+        set wl_rr to text object of wl_rv
+        set wl_tx to content of wl_rr
+        set wl_pidx to count of paragraphs of (create range wl_d start 0 end ((start of content of wl_rr) + 1))
       end try
-      set ty to ""
+      set wl_ty to ""
       try
-        set ty to (revision type of rv) as string
+        set wl_ty to (revision type of wl_rv) as string
       end try
-      set end of out to (k as string) & wlFieldSep & (author of rv) & wlFieldSep & ty & wlFieldSep & tx & wlFieldSep & (pidx as string)
+      set end of wl_out to (wl_k as string) & wlFieldSep & (author of wl_rv) & wlFieldSep & wl_ty & wlFieldSep & wl_tx & wlFieldSep & (wl_pidx as string)
     end repeat
     set AppleScript's text item delimiters to wlRecSep
-    return out as string
+    return wl_out as string
 '''
 
 
@@ -792,20 +792,20 @@ def _split_bold(text: str):
 
 # argv: 1 doc, 2 track, 3 odstavec/pozice ..., poslední = tučné úseky oddělené US
 APPLY_BOLD = r'''
-on applyBold(d, rr, boldList)
+on applyBold(wl_d, wl_rr, wl_boldList)
   tell application "Microsoft Word"
-    set s0 to start of content of rr
-    set e0 to end of content of rr
+    set wl_s0 to start of content of wl_rr
+    set wl_e0 to end of content of wl_rr
     try
-      set bold of font object of rr to false
+      set bold of font object of wl_rr to false
     end try
-    repeat with b in boldList
-      if (b as string) is not "" then
-        set r2 to create range d start s0 end e0
-        set f to find object of r2
-        clear formatting f
-        if (execute find f find text (b as string) match case true wrap find stop) then
-          set bold of font object of r2 to true
+    repeat with wl_b in wl_boldList
+      if (wl_b as string) is not "" then
+        set wl_r2 to create range wl_d start wl_s0 end wl_e0
+        set wl_f to find object of wl_r2
+        clear formatting wl_f
+        if (execute find wl_f find text (wl_b as string) match case true wrap find stop) then
+          set bold of font object of wl_r2 to true
         end if
       end if
     end repeat
@@ -814,20 +814,20 @@ end applyBold
 '''
 
 REPLACE_PARA = _guarded(r'''
-    set i to (item 3 of argv) as integer
-    set newText to item 4 of argv
+    set wl_i to (item 3 of argv) as integer
+    set wl_newText to item 4 of argv
     set AppleScript's text item delimiters to wlFieldSep
-    set boldList to text items of (item 5 of argv)
-    set r to text object of paragraph i of d
-    set s to start of content of r
-    set e to (end of content of r) - 1
-    if e < s then set e to s
-    set rr to create range d start s end e
-    set content of rr to newText
-    set r to text object of paragraph i of d
-    my applyBold(d, r, boldList)
+    set wl_boldList to text items of (item 5 of argv)
+    set wl_r to text object of paragraph wl_i of wl_d
+    set wl_s to start of content of wl_r
+    set wl_e to (end of content of wl_r) - 1
+    if wl_e < wl_s then set wl_e to wl_s
+    set wl_rr to create range wl_d start wl_s end wl_e
+    set content of wl_rr to wl_newText
+    set wl_r to text object of paragraph wl_i of wl_d
+    my applyBold(wl_d, wl_r, wl_boldList)
 ''', tail=r'''
-    return content of text object of paragraph i of d
+    return content of text object of paragraph wl_i of wl_d
 ''')
 
 
@@ -850,39 +850,39 @@ def word_replace_paragraph(paragraph: int, text: str, doc: str = "", track_chang
 
 
 REPLACE_TEXT = _guarded(r'''
-    set ft to item 3 of argv
-    set rt to item 4 of argv
-    set pidx to (item 5 of argv) as integer
-    set allOcc to (item 6 of argv) is "true"
-    set mc to (item 7 of argv) is "true"
+    set wl_ft to item 3 of argv
+    set wl_rt to item 4 of argv
+    set wl_pidx to (item 5 of argv) as integer
+    set wl_allOcc to (item 6 of argv) is "true"
+    set wl_mc to (item 7 of argv) is "true"
     set AppleScript's text item delimiters to wlFieldSep
-    set boldList to text items of (item 8 of argv)
-    if pidx > 0 then
-      set sr to text object of paragraph pidx of d
+    set wl_boldList to text items of (item 8 of argv)
+    if wl_pidx > 0 then
+      set wl_sr to text object of paragraph wl_pidx of wl_d
     else
-      set sr to text object of d
+      set wl_sr to text object of wl_d
     end if
-    set cur to start of content of sr
-    set n to 0
+    set wl_cur to start of content of wl_sr
+    set wl_n to 0
     repeat
-      set lim to end of content of sr
-      if cur >= lim then exit repeat
-      set r to create range d start cur end lim
-      set f to find object of r
-      clear formatting f
-      if not (execute find f find text ft match case mc wrap find stop) then exit repeat
-      set s to start of content of r
-      set content of r to rt
-      set nr to create range d start s end (s + (length of rt))
-      my applyBold(d, nr, boldList)
-      set n to n + 1
-      set cur to end of content of nr
-      if pidx > 0 then set sr to text object of paragraph pidx of d
-      if pidx = 0 then set sr to text object of d
-      if not allOcc then exit repeat
+      set wl_lim to end of content of wl_sr
+      if wl_cur >= wl_lim then exit repeat
+      set wl_r to create range wl_d start wl_cur end wl_lim
+      set wl_f to find object of wl_r
+      clear formatting wl_f
+      if not (execute find wl_f find text wl_ft match case wl_mc wrap find stop) then exit repeat
+      set wl_s to start of content of wl_r
+      set content of wl_r to wl_rt
+      set wl_nr to create range wl_d start wl_s end (wl_s + (length of wl_rt))
+      my applyBold(wl_d, wl_nr, wl_boldList)
+      set wl_n to wl_n + 1
+      set wl_cur to end of content of wl_nr
+      if wl_pidx > 0 then set wl_sr to text object of paragraph wl_pidx of wl_d
+      if wl_pidx = 0 then set wl_sr to text object of wl_d
+      if not wl_allOcc then exit repeat
     end repeat
 ''', tail=r'''
-    return n as string
+    return wl_n as string
 ''')
 
 
@@ -897,33 +897,33 @@ def word_replace_text(find: str, replace: str, doc: str = "", paragraph: int = 0
 
 
 INSERT = _guarded(r'''
-    set i to (item 3 of argv) as integer
-    set st to item 4 of argv
+    set wl_i to (item 3 of argv) as integer
+    set wl_st to item 4 of argv
     set AppleScript's text item delimiters to wlRecSep
-    set texts to text items of (item 5 of argv)
-    set boldSets to text items of (item 6 of argv)
-    set made to {}
-    set cur to i
-    repeat with k from 1 to count of texts
-      if cur = 0 then
-        insert paragraph before (text object of paragraph 1 of d)
-        set cur to 1
+    set wl_texts to text items of (item 5 of argv)
+    set wl_boldSets to text items of (item 6 of argv)
+    set wl_made to {}
+    set wl_cur to wl_i
+    repeat with wl_k from 1 to count of wl_texts
+      if wl_cur = 0 then
+        insert paragraph before (text object of paragraph 1 of wl_d)
+        set wl_cur to 1
       else
-        insert paragraph after (text object of paragraph cur of d)
-        set cur to cur + 1
+        insert paragraph after (text object of paragraph wl_cur of wl_d)
+        set wl_cur to wl_cur + 1
       end if
-      set r to text object of paragraph cur of d
-      set rr to create range d start (start of content of r) end ((end of content of r) - 1)
-      set content of rr to (item k of texts)
+      set wl_r to text object of paragraph wl_cur of wl_d
+      set wl_rr to create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)
+      set content of wl_rr to (item wl_k of wl_texts)
       set AppleScript's text item delimiters to wlFieldSep
-      my applyBold(d, text object of paragraph cur of d, text items of (item k of boldSets))
+      my applyBold(wl_d, text object of paragraph wl_cur of wl_d, text items of (item wl_k of wl_boldSets))
       set AppleScript's text item delimiters to wlRecSep
-      if st is not "" then set style of paragraph cur of d to st
-      set end of made to (cur as string)
+      if wl_st is not "" then set style of paragraph wl_cur of wl_d to wl_st
+      set end of wl_made to (wl_cur as string)
     end repeat
 ''', tail=r'''
     set AppleScript's text item delimiters to wlFieldSep
-    return made as string
+    return wl_made as string
 ''')
 
 
@@ -939,10 +939,10 @@ def word_insert_paragraphs(after: int, paragraphs: list[str], doc: str = "", sty
 
 
 DELETE = _guarded(r'''
-    set a to (item 3 of argv) as integer
-    set b to (item 4 of argv) as integer
-    set rr to create range d start (start of content of text object of paragraph a of d) end (end of content of text object of paragraph b of d)
-    set content of rr to ""
+    set wl_a to (item 3 of argv) as integer
+    set wl_b to (item 4 of argv) as integer
+    set wl_rr to create range wl_d start (start of content of text object of paragraph wl_a of wl_d) end (end of content of text object of paragraph wl_b of wl_d)
+    set content of wl_rr to ""
 ''', tail=r'''
     return "ok"
 ''')
@@ -960,10 +960,10 @@ def word_delete_paragraphs(first: int, last: int = 0, doc: str = "", track_chang
 
 
 SET_STYLE = r'''
-    set a to (item 2 of argv) as integer
-    set b to (item 3 of argv) as integer
-    repeat with i from a to b
-      set style of paragraph i of d to (item 4 of argv)
+    set wl_a to (item 2 of argv) as integer
+    set wl_b to (item 3 of argv) as integer
+    repeat with wl_i from wl_a to wl_b
+      set style of paragraph wl_i of wl_d to (item 4 of argv)
     end repeat
     return "ok"
 '''
@@ -977,15 +977,15 @@ def word_set_style(first: int, style: str, last: int = 0, doc: str = "") -> dict
 
 
 SET_CELL = _guarded(r'''
-    set t to table ((item 3 of argv) as integer) of d
-    set c to get cell from table t row ((item 4 of argv) as integer) column ((item 5 of argv) as integer)
-    set r to text object of c
-    set rr to create range d start (start of content of r) end ((end of content of r) - 1)
-    set content of rr to (item 6 of argv)
+    set wl_t to table ((item 3 of argv) as integer) of wl_d
+    set wl_c to get cell from table wl_t row ((item 4 of argv) as integer) column ((item 5 of argv) as integer)
+    set wl_r to text object of wl_c
+    set wl_rr to create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)
+    set content of wl_rr to (item 6 of argv)
     set AppleScript's text item delimiters to wlFieldSep
-    my applyBold(d, text object of c, text items of (item 7 of argv))
+    my applyBold(wl_d, text object of wl_c, text items of (item 7 of argv))
 ''', tail=r'''
-    return content of text object of c
+    return content of text object of wl_c
 ''')
 
 
@@ -1003,29 +1003,29 @@ def word_set_table_cell(table: int, row: int, column: int, text: str, doc: str =
 
 
 ADD_ROW = _guarded(r'''
-    set t to table ((item 3 of argv) as integer) of d
-    set ar to (item 4 of argv) as integer
-    set nr to number of rows of t
-    if ar = 0 or ar > nr then set ar to nr
-    set oldS to selection start of selection
-    set oldE to selection end of selection
-    select (text object of (get cell from table t row ar column 1))
+    set wl_t to table ((item 3 of argv) as integer) of wl_d
+    set wl_ar to (item 4 of argv) as integer
+    set wl_nr to number of rows of wl_t
+    if wl_ar = 0 or wl_ar > wl_nr then set wl_ar to wl_nr
+    set wl_oldS to selection start of selection
+    set wl_oldE to selection end of selection
+    select (text object of (get cell from table wl_t row wl_ar column 1))
     insert rows selection position below number of rows 1
-    set newRow to ar + 1
+    set wl_newRow to wl_ar + 1
     set AppleScript's text item delimiters to wlRecSep
-    set vals to text items of (item 5 of argv)
-    repeat with k from 1 to count of vals
+    set wl_vals to text items of (item 5 of argv)
+    repeat with wl_k from 1 to count of wl_vals
       try
-        set c to get cell from table t row newRow column k
-        set r to text object of c
-        set content of (create range d start (start of content of r) end ((end of content of r) - 1)) to (item k of vals)
+        set wl_c to get cell from table wl_t row wl_newRow column wl_k
+        set wl_r to text object of wl_c
+        set content of (create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)) to (item wl_k of wl_vals)
       end try
     end repeat
     try
-      select (create range d start oldS end oldE)
+      select (create range wl_d start wl_oldS end wl_oldE)
     end try
 ''', tail=r'''
-    return newRow as string
+    return wl_newRow as string
 ''')
 
 
@@ -1039,26 +1039,26 @@ def word_add_table_row(table: int, cells: list[str], after_row: int = 0, doc: st
 
 
 ADD_COMMENT = _guarded(r'''
-    set pidx to (item 2 of argv) as integer
-    set an to item 3 of argv
-    set tx to item 4 of argv
-    if pidx > 0 then
-      set sr to text object of paragraph pidx of d
+    set wl_pidx to (item 2 of argv) as integer
+    set wl_an to item 3 of argv
+    set wl_tx to item 4 of argv
+    if wl_pidx > 0 then
+      set wl_sr to text object of paragraph wl_pidx of wl_d
     else
-      set sr to text object of d
+      set wl_sr to text object of wl_d
     end if
-    if an is not "" then
-      set r to create range d start (start of content of sr) end (end of content of sr)
-      set f to find object of r
-      clear formatting f
-      if not (execute find f find text an match case true wrap find stop) then error "Text nenalezen: " & an
+    if wl_an is not "" then
+      set wl_r to create range wl_d start (start of content of wl_sr) end (end of content of wl_sr)
+      set wl_f to find object of wl_r
+      clear formatting wl_f
+      if not (execute find wl_f find text wl_an match case true wrap find stop) then error "Text nenalezen: " & wl_an
     else
-      set r to create range d start (start of content of sr) end ((end of content of sr) - 1)
+      set wl_r to create range wl_d start (start of content of wl_sr) end ((end of content of wl_sr) - 1)
     end if
     try
-      make new Word comment at r with properties {comment text:tx}
+      make new Word comment at wl_r with properties {comment text:wl_tx}
     on error
-      make new Word comment at d with properties {comment text:tx, scope:r}
+      make new Word comment at wl_d with properties {comment text:wl_tx, scope:wl_r}
     end try
 ''', track=False, tail=r'''
     return "ok"
@@ -1075,13 +1075,13 @@ def word_add_comment(text: str, paragraph: int = 0, anchor_text: str = "", doc: 
 
 
 REPLY = _guarded(r'''
-    set c to Word comment ((item 2 of argv) as integer) of d
-    set sr to scope of c
-    set r to create range d start (start of content of sr) end (end of content of sr)
+    set wl_c to Word comment ((item 2 of argv) as integer) of wl_d
+    set wl_sr to scope of wl_c
+    set wl_r to create range wl_d start (start of content of wl_sr) end (end of content of wl_sr)
     try
-      make new Word comment at r with properties {comment text:(item 3 of argv)}
+      make new Word comment at wl_r with properties {comment text:(item 3 of argv)}
     on error
-      make new Word comment at d with properties {comment text:(item 3 of argv), scope:r}
+      make new Word comment at wl_d with properties {comment text:(item 3 of argv), scope:wl_r}
     end try
 ''', track=False, tail=r'''
     return "ok"
@@ -1114,8 +1114,8 @@ def word_resolve_comment(comment: int, doc: str = "") -> dict:
 
 
 SAVE = r'''
-    save d
-    return full name of d
+    save wl_d
+    return full name of wl_d
 '''
 
 
