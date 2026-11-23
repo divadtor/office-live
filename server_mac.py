@@ -71,6 +71,46 @@ on run argv
 TAIL = r'''
   end tell
 end run
+
+-- Hledání v textu rozsahu. Word pro Mac při hledání přes find object rozsah na nalezené místo NEZÚŽÍ,
+-- takže zápis do „nalezeného“ rozsahu přepsal celý odstavec / dokument. Proto se pozice počítá z textu
+-- a před vrácením se ověří, že na ní hledaný text opravdu je; když ne (pole, obrázek …), chyba.
+on wlFind(wl_hay, wl_needle, wl_mc)
+  if wl_mc then
+    considering case
+      return offset of wl_needle in wl_hay
+    end considering
+  else
+    ignoring case
+      return offset of wl_needle in wl_hay
+    end ignoring
+  end if
+end wlFind
+
+on wlSame(wl_a, wl_b, wl_mc)
+  if wl_mc then
+    considering case
+      return (wl_a as string) = (wl_b as string)
+    end considering
+  end if
+  return (wl_a as string) = (wl_b as string)
+end wlSame
+
+on wlLocate(wl_d, wl_s0, wl_e0, wl_needle, wl_mc)
+  if wl_needle is "" or wl_e0 <= wl_s0 then return {}
+  tell application "Microsoft Word"
+    set wl_txt to content of (create range wl_d start wl_s0 end wl_e0)
+  end tell
+  set wl_o to my wlFind(wl_txt, wl_needle, wl_mc)
+  if wl_o = 0 then return {}
+  set wl_ps to wl_s0 + wl_o - 1
+  set wl_pe to wl_ps + (length of wl_needle)
+  tell application "Microsoft Word"
+    set wl_got to content of (create range wl_d start wl_ps end wl_pe)
+  end tell
+  if not my wlSame(wl_got, wl_needle, wl_mc) then error "WL_POS_MISMATCH: pozice nalezeného textu v dokumentu nesedí (pole, obrázek nebo skrytý text v rozsahu) – nic jsem nezměnil."
+  return {wl_ps, wl_pe}
+end wlLocate
 '''
 # společné pomocné bloky (vkládají se do skriptů)
 # Jméno uživatele ve Wordu se na dobu úpravy přepne na jméno agenta. Musí se vrátit VŽDY, i když úprava
@@ -579,15 +619,12 @@ FIND = r'''
     set wl_cur to 0
     set wl_out to {}
     repeat while (count of wl_out) < wl_mx and wl_cur < wl_docEnd
-      set wl_r to create range wl_d start wl_cur end wl_docEnd
-      set wl_f to find object of wl_r
-      clear formatting wl_f
-      set wl_ok to execute find wl_f find text wl_ft match case wl_mc wrap find stop
-      if not wl_ok then exit repeat
-      set wl_ps to start of content of wl_r
+      set wl_hit to my wlLocate(wl_d, wl_cur, wl_docEnd, wl_ft, wl_mc)
+      if wl_hit is {} then exit repeat
+      set wl_ps to item 1 of wl_hit
       set wl_pidx to count of paragraphs of (create range wl_d start 0 end (wl_ps + 1))
       set end of wl_out to (wl_pidx as string) & wlFieldSep & (content of text object of paragraph wl_pidx of wl_d)
-      set wl_cur to end of content of wl_r
+      set wl_cur to item 2 of wl_hit
     end repeat
     set AppleScript's text item delimiters to wlRecSep
     return wl_out as string
@@ -799,17 +836,17 @@ on applyBold(wl_d, wl_rr, wl_boldList)
     try
       set bold of font object of wl_rr to false
     end try
-    repeat with wl_b in wl_boldList
-      if (wl_b as string) is not "" then
-        set wl_r2 to create range wl_d start wl_s0 end wl_e0
-        set wl_f to find object of wl_r2
-        clear formatting wl_f
-        if (execute find wl_f find text (wl_b as string) match case true wrap find stop) then
-          set bold of font object of wl_r2 to true
-        end if
-      end if
-    end repeat
   end tell
+  repeat with wl_b in wl_boldList
+    if (wl_b as string) is not "" then
+      set wl_hit to my wlLocate(wl_d, wl_s0, wl_e0, (wl_b as string), true)
+      if wl_hit is not {} then
+        tell application "Microsoft Word"
+          set bold of font object of (create range wl_d start (item 1 of wl_hit) end (item 2 of wl_hit)) to true
+        end tell
+      end if
+    end if
+  end repeat
 end applyBold
 '''
 
@@ -831,6 +868,21 @@ REPLACE_PARA = _guarded(r'''
 ''')
 
 
+COUNT_PARAS = r'''
+    return (count of paragraphs of wl_d) as string
+'''
+
+
+def _check_paras(name: str, first: int, last: int | None = None, allow_zero: bool = False):
+    """Odstavec mimo dokument Word pro Mac neodmítne (smazání neexistujícího odstavce „uspělo“) – hlídat tady."""
+    total = int(_osa(COUNT_PARAS, name) or 0)
+    last = first if last is None else last
+    lo = 0 if allow_zero else 1
+    if not (lo <= first <= total and first <= last <= total):
+        raise RuntimeError(f"Odstavec {first}{'' if last == first else f'–{last}'} v dokumentu není "
+                           f"(dokument má {total} odstavců). Načti dokument znovu (word_read).")
+
+
 def _osa_edit(body: str, *args) -> str:
     # pomocný handler applyBold musí stát mimo „on run“
     return _osa(body, *args, extra=APPLY_BOLD)
@@ -842,6 +894,7 @@ def word_replace_paragraph(paragraph: int, text: str, doc: str = "", track_chang
     """Nahradí text odstavce (formát odstavce zůstane). `**text**` = tučně, `\\n` = zalomení řádku.
     `expect` = text odstavce z word_read – když se mezitím změnil, úprava se odmítne."""
     name = _resolve(doc)
+    _check_paras(name, paragraph)
     if expect:
         _check_expect(_read(name, paragraph, 1)[2][0]["text"], expect, f"Odstavec {paragraph}")
     plain, bolds = _split_bold(text)
@@ -864,19 +917,22 @@ REPLACE_TEXT = _guarded(r'''
     end if
     set wl_cur to start of content of wl_sr
     set wl_n to 0
-    repeat
+    repeat 500 times
       set wl_lim to end of content of wl_sr
       if wl_cur >= wl_lim then exit repeat
-      set wl_r to create range wl_d start wl_cur end wl_lim
-      set wl_f to find object of wl_r
-      clear formatting wl_f
-      if not (execute find wl_f find text wl_ft match case wl_mc wrap find stop) then exit repeat
-      set wl_s to start of content of wl_r
-      set content of wl_r to wl_rt
+      set wl_hit to my wlLocate(wl_d, wl_cur, wl_lim, wl_ft, wl_mc)
+      if wl_hit is {} then exit repeat
+      set wl_s to item 1 of wl_hit
+      set content of (create range wl_d start wl_s end (item 2 of wl_hit)) to wl_rt
       set wl_nr to create range wl_d start wl_s end (wl_s + (length of wl_rt))
       my applyBold(wl_d, wl_nr, wl_boldList)
       set wl_n to wl_n + 1
-      set wl_cur to end of content of wl_nr
+      set wl_cur to wl_s + (length of wl_rt)
+      -- při sledování změn zůstává smazaný původní text v obsahu hned za novým – přeskočit ho,
+      -- jinak by ho další kolo našlo znovu
+      try
+        if my wlSame(content of (create range wl_d start wl_cur end (wl_cur + (length of wl_ft))), wl_ft, true) then set wl_cur to wl_cur + (length of wl_ft)
+      end try
       if wl_pidx > 0 then set wl_sr to text object of paragraph wl_pidx of wl_d
       if wl_pidx = 0 then set wl_sr to text object of wl_d
       if not wl_allOcc then exit repeat
@@ -905,11 +961,16 @@ INSERT = _guarded(r'''
     set wl_made to {}
     set wl_cur to wl_i
     repeat with wl_k from 1 to count of wl_texts
+      -- Word pro Mac nezná „insert paragraph before/after“; „insert paragraph at“ do sbaleného rozsahu
+      -- vloží značku odstavce: před značku odstavce wl_cur (= nový prázdný odstavec za ním, se stejným
+      -- formátem), nebo na začátek dokumentu (wl_cur = 0)
       if wl_cur = 0 then
-        insert paragraph before (text object of paragraph 1 of wl_d)
+        set wl_pos to start of content of text object of paragraph 1 of wl_d
+        insert paragraph at (create range wl_d start wl_pos end wl_pos)
         set wl_cur to 1
       else
-        insert paragraph after (text object of paragraph wl_cur of wl_d)
+        set wl_pos to (end of content of text object of paragraph wl_cur of wl_d) - 1
+        insert paragraph at (create range wl_d start wl_pos end wl_pos)
         set wl_cur to wl_cur + 1
       end if
       set wl_r to text object of paragraph wl_cur of wl_d
@@ -933,7 +994,9 @@ def word_insert_paragraphs(after: int, paragraphs: list[str], doc: str = "", sty
     """Vloží odstavce za odstavec `after` (0 = na začátek). Styl převezme z odstavce `after`,
     nebo použije `style` (název stylu, např. 'Heading 2' / 'Nadpis 2')."""
     split = [_split_bold(t) for t in paragraphs]
-    out = _osa_edit(INSERT, _resolve(doc), _b(track_changes), after, style,
+    name = _resolve(doc)
+    _check_paras(name, after, allow_zero=True)
+    out = _osa_edit(INSERT, name, _b(track_changes), after, style,
                     RS.join(p for p, _ in split), RS.join(US.join(b) for _, b in split))
     return {"inserted_paragraphs": [int(x) for x in out.split(US) if x]}
 
@@ -953,6 +1016,7 @@ def word_delete_paragraphs(first: int, last: int = 0, doc: str = "", track_chang
                            expect: str = "") -> dict:
     """Smaže odstavce `first`..`last` (last=0 → jen jeden). `expect` = text prvního mazaného odstavce."""
     name = _resolve(doc)
+    _check_paras(name, first, last or first)
     if expect:
         _check_expect(_read(name, first, 1)[2][0]["text"], expect, f"Odstavec {first}")
     _osa(DELETE, name, _b(track_changes), first, last or first)
@@ -972,7 +1036,9 @@ SET_STYLE = r'''
 @tool
 def word_set_style(first: int, style: str, last: int = 0, doc: str = "") -> dict:
     """Nastaví styl odstavců `first`..`last`."""
-    _osa(SET_STYLE, _resolve(doc), first, last or first, style)
+    name = _resolve(doc)
+    _check_paras(name, first, last or first)
+    _osa(SET_STYLE, name, first, last or first, style)
     return {"styled": [first, last or first], "style": style}
 
 
@@ -1048,10 +1114,9 @@ ADD_COMMENT = _guarded(r'''
       set wl_sr to text object of wl_d
     end if
     if wl_an is not "" then
-      set wl_r to create range wl_d start (start of content of wl_sr) end (end of content of wl_sr)
-      set wl_f to find object of wl_r
-      clear formatting wl_f
-      if not (execute find wl_f find text wl_an match case true wrap find stop) then error "Text nenalezen: " & wl_an
+      set wl_hit to my wlLocate(wl_d, start of content of wl_sr, end of content of wl_sr, wl_an, true)
+      if wl_hit is {} then error "Text nenalezen: " & wl_an
+      set wl_r to create range wl_d start (item 1 of wl_hit) end (item 2 of wl_hit)
     else
       set wl_r to create range wl_d start (start of content of wl_sr) end ((end of content of wl_sr) - 1)
     end if
@@ -1070,7 +1135,10 @@ def word_add_comment(text: str, paragraph: int = 0, anchor_text: str = "", doc: 
     """Přidá komentář k odstavci nebo k prvnímu výskytu `anchor_text` (v odstavci, je-li zadán)."""
     if not paragraph and not anchor_text:
         raise RuntimeError("Zadej `paragraph` nebo `anchor_text`.")
-    _osa(ADD_COMMENT, _resolve(doc), paragraph, anchor_text, text)
+    name = _resolve(doc)
+    if paragraph:
+        _check_paras(name, paragraph)
+    _osa(ADD_COMMENT, name, paragraph, anchor_text, text)
     return {"comment_added": True}
 
 
