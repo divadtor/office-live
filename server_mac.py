@@ -31,7 +31,7 @@ except ImportError:  # mcp 1.x
 
 __version__ = "1.6.1-opravy1"
 MAX_TEXT = 4000
-TRACK_WAIT_S = 60   # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa)
+TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
 
 mcp = FastMCP(
@@ -230,7 +230,7 @@ def _osa(body: str, *args, timeout: int = 120, extra: str = "") -> str:
     # WORD_TRACK_BUSY = Word nedovolil zapnout sledování změn (kurzor v podokně komentářů – typicky hned po
     # napsání úkolu). Selže dřív, než se cokoli změní, takže je bezpečné chvíli počkat a zkusit to znovu:
     # uživatel z komentáře obvykle do minuty odklikne.
-    deadline = time.time() + TRACK_WAIT_S
+    deadline = time.time() + float(_config().get("track_wait_s", TRACK_WAIT_S))
     while True:
         p = subprocess.run(["osascript", "-", *[str(a) for a in args]], input=script, capture_output=True,
                            text=True, encoding="utf-8", timeout=timeout)
