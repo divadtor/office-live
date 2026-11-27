@@ -20,7 +20,7 @@ Zdrojový kód: git (historie změn včetně oprav pro Mac od Davida Rota).
   - Windows: když chybí, instalátor nabídne instalaci Pythonu 3.13 **pro všechny uživatele do
     `C:\Program Files\Python313`** (winget; Windows si vyžádá potvrzení správce; bez dotazu `-InstallPython`).
     Ručně: python.org → *Customize installation* → *Install Python for all users* (ne Microsoft Store).
-    Diakritika ve jméně uživatele či v cestě (např. `C:\Users\Liškář`) od 1.7.0 nevadí,
+    Diakritika ve jméně uživatele či v cestě (např. `C:\Users\Dvořák`) od 1.7.0 nevadí,
   - macOS: `brew install python@3.13` nebo python.org (systémový python3 3.9 nestačí).
 
 ## Instalace – Windows
@@ -84,7 +84,7 @@ Dokument na SharePointu/OneDrivu můžete upravovat současně s kolegy a jejich
 vidět, čí agent co změnil, platí **pravidlo pro jména agentů**:
 
 - Agent vystupuje ve Wordu jako **`Claude` + iniciály svého uživatele**: Martin Sirový → `ClaudeMS`,
-  Jana Jiřičková → `ClaudeJJ`. Tituly a diakritika se vynechávají.
+  Jana Dvořáková → `ClaudeJD`. Tituly a diakritika se vynechávají.
 - Když v dokumentu už stejné jméno používá agent **jiného** člověka, přidá se číslo: `ClaudeMS2`, `ClaudeMS3` …
 - Přidělená jména si pamatuje **sám dokument** (skrytá proměnná dokumentu `word-live.agents`,
   např. `ClaudeMS=Martin Sirový;ClaudeMS2=Michal Svoboda`). Stejný člověk má v daném dokumentu vždy stejné jméno.

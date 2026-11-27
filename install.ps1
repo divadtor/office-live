@@ -18,7 +18,7 @@
     8. nainstaluje ikonu Word-Live (nabídka Start + spouštění po přihlášení; vypnout -NoAutostart) a spustí ji:
        ikona ukazuje, že word-live pracuje, umí ho pozastavit / ukončit a hlídá úkoly v komentářích (@ClaudeXY).
   Instalaci lze spustit opakovaně (aktualizace na novou verzi).
-  Diakritika v cestách (např. C:\Users\Liškář) nevadí – od 1.6.2 si Python a PowerShell předávají text v UTF-8.
+  Diakritika v cestách (např. C:\Users\Dvořák) nevadí – od 1.7.0 si Python a PowerShell předávají text v UTF-8.
 #>
 param(
     [string]$Python = "",
@@ -32,7 +32,7 @@ $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $realHome = ($TargetHome -eq $env:USERPROFILE)   # test do jiné složky nesahá na běžící ikonu ani zástupce
 
-# Diakritika v cestách (C:\Users\Liškář\…): Python do roury píše v kódové stránce 1250, PowerShell 5.1 čte
+# Diakritika v cestách (C:\Users\Dvořák\…): Python do roury píše v kódové stránce 1250, PowerShell 5.1 čte
 # v 852 → cesta k Pythonu se zkomolí a „nenajde se“. Obě strany proto přepnout na UTF-8.
 $env:PYTHONIOENCODING = "utf-8"
 $utf8 = New-Object Text.UTF8Encoding($false)
