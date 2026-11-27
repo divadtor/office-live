@@ -4,7 +4,9 @@ Doplněk (MCP server) pro **Claude Code**, který umožní Claudovi číst a upr
 **otevřené v Microsoft Wordu**. Změny se objeví okamžitě v otevřeném okně – bez zavírání
 a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se zapnutým AutoSave.
 
-Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files) 2026-11-27.
+Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; výchozí oprávnění agenta *Jen dokument*; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27.
+
+Zdrojový kód: git (historie změn včetně oprav pro Mac od Davida Rota).
 
 | Systém | Stav | Instalace |
 |---|---|---|
@@ -32,8 +34,8 @@ Instalátor:
 - zaregistruje ho v `%USERPROFILE%\.claude.json` (pro všechny projekty; předtím udělá zálohu),
 - ověří, že server naběhne,
 - vypíše jméno agenta ve Wordu (Claude + iniciály, viz níže),
-- doplní nebo aktualizuje krátký pokyn v `%USERPROFILE%\.claude\CLAUDE.md` (bez něj spusťte
-  `powershell -ExecutionPolicy Bypass -File install.ps1`),
+- doplní nebo aktualizuje krátký pokyn v `%USERPROFILE%\.claude\CLAUDE.md` – sekci, kterou jste si upravili
+  ručně, od 1.7.0 nepřepíše (jen upozorní); bez pokynu spusťte `powershell -ExecutionPolicy Bypass -File install.ps1`,
 - přidá **ikonu Word-Live** do nabídky Start a do spouštění po přihlášení (bez toho: `-NoAutostart`) a spustí ji.
 
 Aktualizace = spustit `install.cmd` z nové verze. Odinstalace = `uninstall.ps1`
@@ -183,6 +185,16 @@ po výpadku se tunel sám obnoví. Návrat: *Claude Code → Tento počítač* (
 **Bezpečnost:** kdo zná token, může přes tunel upravovat vaše otevřené dokumenty. Token je v `config.json` na tomto
 počítači a v `~/.claude.json` na serveru – používejte jen server, kterému věříte (správce serveru by se k tunelu
 dostal). *Pozastavit všechny úpravy* v ikoně platí i pro vzdálený Claude Code.
+
+Další nastavení v `config.json`: `"ssh_agent_cwd"` – pracovní adresář agenta na serveru (např. adresář projektu,
+aby agent dostal jeho CLAUDE.md a paměť; výchozí `~/.word-live/work`), `"agent_cwd"` – totéž pro místní
+Claude Code, `"ssh_path"` – cesta ke klientu ssh.
+
+**Opačný směr (D. Rot, ověřeno na Macu):** když je počítač s Wordem dostupný ze serveru přes SSH, může Claude Code
+na serveru spouštět server word-live na tomto počítači přímo (`ssh mac … server_mac.py` jako stdio MCP server;
+klíč v `authorized_keys` omezený `command=` jen na server). Pro to slouží `install.sh --server-only` (jen server,
+bez ikony a registrace) a hlídač bez ikony na serveru `word_live_tray.py --headless`. Tunel z ikony (výše) naopak
+funguje i za NATem / firewallem, protože spojení navazuje počítač s Wordem.
 
 ## Bezpečnost a chování
 - Úpravy jsou **sledované změny s autorem `Claude<iniciály>`** – ve Wordu je přijmete nebo odmítnete.

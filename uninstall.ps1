@@ -1,0 +1,24 @@
+﻿<#
+  word-live – odinstalace: odebere registraci z %USERPROFILE%\.claude.json a smaže
+  %USERPROFILE%\.claude\tools\word-live. Balíčky mcp/pywin32 a pokyn v CLAUDE.md ponechá.
+  powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
+#>
+param([string]$TargetHome = $env:USERPROFILE)
+$ErrorActionPreference = "Stop"
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$dest = Join-Path $TargetHome ".claude\tools\word-live"
+$cfg = Join-Path $TargetHome ".claude.json"
+$py = (Get-Command python -ErrorAction SilentlyContinue).Source
+$reg = Join-Path $here "register.py"
+if (-not (Test-Path $reg)) { $reg = Join-Path $env:TEMP "wordlive-register.py"; Copy-Item (Join-Path $dest "register.py") $reg -ErrorAction SilentlyContinue }
+if ($py -and (Test-Path $reg) -and (Test-Path $cfg)) { & $py $reg remove $cfg }
+else { Write-Host "Registraci odeberte ručně: v $cfg smažte položku mcpServers.word-live" -ForegroundColor Yellow }
+Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.CommandLine -match 'word_live_tray\.py' } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+foreach ($l in @((Join-Path ([Environment]::GetFolderPath("Programs")) "Word-Live.lnk"),
+                 (Join-Path ([Environment]::GetFolderPath("Startup")) "Word-Live.lnk"))) {
+    if (Test-Path $l) { Remove-Item $l -Force; Write-Host "Smazán zástupce $l" }
+}
+if (Test-Path $dest) { Remove-Item -Recurse -Force $dest; Write-Host "Smazáno $dest" }
+Write-Host "Hotovo. Změna se projeví v nové session Claude Code."

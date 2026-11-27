@@ -3,9 +3,10 @@
    register.py add <cesta .claude.json> <python.exe> <server.py>
    register.py remove <cesta .claude.json>
    register.py md <cesta CLAUDE.md> <claude-md-snippet.md>   (doplní / aktualizuje pokyn)"""
-import json, os, shutil, sys, time
+import hashlib, json, os, shutil, sys, time
 
 NAME = "word-live"
+NL = "\n"
 
 
 def load(path):
@@ -27,11 +28,22 @@ def save(path, data):
     os.replace(tmp, path)
 
 
+# sekce word-live z dřívějších verzí instalátoru (beze změn uživatele) – smí se nahradit novou verzí
+KNOWN_SNIPPETS = {"a793278fef86b9196c9986ebeb680fd8c7b0c5f7b9d8e8abe69ff9db6beba667"}  # 1.6.1
+
+
+def _sha(text):
+    return hashlib.sha256(text.replace("\r\n", NL).strip().encode("utf-8")).hexdigest()
+
+
 def update_md(md, snippet_path):
-    """Vloží sekci z claude-md-snippet.md do CLAUDE.md; existující sekci word-live nahradí novou verzí."""
+    """Vloží sekci z claude-md-snippet.md do CLAUDE.md. Existující sekci word-live nahradí novou verzí jen
+    tehdy, když ji zapsal instalátor a uživatel ji od té doby neupravil – ruční úpravy (osobní pravidla)
+    se nepřepisují, jen se vypíše upozornění."""
     with open(snippet_path, encoding="utf-8") as f:
-        snip = f.read().strip("\n") + "\n"
+        snip = f.read().strip(NL) + NL
     marker = snip.splitlines()[0]
+    stamp = os.path.join(os.path.dirname(md) or ".", ".word-live-md.sha256")  # otisk naposledy zapsané sekce
     old = ""
     if os.path.exists(md):
         with open(md, encoding="utf-8-sig") as f:
@@ -39,16 +51,25 @@ def update_md(md, snippet_path):
     lines = old.splitlines(keepends=True)
     start = next((i for i, l in enumerate(lines) if l.strip() == marker.strip()), None)
     if start is None:
-        new = old + ("\n" if old and not old.endswith("\n") else "") + ("\n" if old else "") + snip
+        new = old + (NL if old and not old.endswith(NL) else "") + (NL if old else "") + snip
         msg = f"doplněno do {md}"
     else:
         end = next((j for j in range(start + 1, len(lines)) if lines[j].startswith("## ")), len(lines))
+        current = "".join(lines[start:end])
+        written = ""
+        if os.path.exists(stamp):
+            with open(stamp, encoding="utf-8") as f:
+                written = f.read().strip()
+        if _sha(current) == _sha(snip):
+            print("   OK  pokyn v CLAUDE.md je aktuální")
+            return
+        if _sha(current) not in KNOWN_SNIPPETS | ({written} if written else set()):
+            print(f"   !   sekce word-live v {md} je upravená ručně – ponechána beze změny "
+                  f"(nové znění: {snippet_path})")
+            return
         tail = lines[end:]
-        new = "".join(lines[:start]) + snip + ("\n" if tail else "") + "".join(tail)
+        new = "".join(lines[:start]) + snip + (NL if tail else "") + "".join(tail)
         msg = f"pokyn v {md} aktualizován"
-    if new == old:
-        print("   OK  pokyn v CLAUDE.md je aktuální")
-        return
     os.makedirs(os.path.dirname(md) or ".", exist_ok=True)
     if old:
         bak = f"{md}.bak-wordlive-{time.strftime('%Y%m%d-%H%M%S')}"
@@ -56,6 +77,8 @@ def update_md(md, snippet_path):
         print(f"   OK  záloha {bak}")
     with open(md, "w", encoding="utf-8") as f:
         f.write(new)
+    with open(stamp, "w", encoding="utf-8") as f:
+        f.write(_sha(snip))
     print(f"   OK  {msg}")
 
 

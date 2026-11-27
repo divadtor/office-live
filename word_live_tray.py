@@ -713,7 +713,9 @@ class Watcher:
         if host:
             # na serveru: PID do souboru (Zastavit úkol ho ukončí i tam), stdin s úkolem předat přes fd 3
             remote_pid = f"${{TMPDIR:-/tmp}}/word-live-task-{stamp}-{os.getpid()}.pid"
-            script = (f"{REMOTE_PATH}\nmkdir -p \"$HOME/.word-live/work\" && cd \"$HOME/.word-live/work\" || exit 1\n"
+            rcwd = config().get("ssh_agent_cwd") or "~/.word-live/work"  # adresář projektu = jeho CLAUDE.md a paměť
+            rcwd = '"$HOME"' + shlex.quote(rcwd[1:]) if rcwd.startswith("~") else shlex.quote(rcwd)
+            script = (f"{REMOTE_PATH}\nmkdir -p {rcwd} && cd {rcwd} || exit 1\n"
                       f"exec 3<&0\n{' '.join(shlex.quote(a) for a in cmd)} <&3 &\n"
                       f"echo $! > \"{remote_pid}\"\nwait $!\nrc=$?\nrm -f \"{remote_pid}\"\nexit $rc")
             cmd = [ssh_exe(), *SSH_OPTS, *ssh_target(host), remote_sh(script)]
