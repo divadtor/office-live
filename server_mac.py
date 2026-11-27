@@ -25,11 +25,14 @@ import unicodedata
 
 try:  # mcp >= 2
     from mcp.server.mcpserver import MCPServer as FastMCP
+    from mcp.server.mcpserver.exceptions import ToolError
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp.exceptions import ToolError
 
 __version__ = "1.7.0"
 MAX_TEXT = 4000
+TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
 
 mcp = FastMCP(
@@ -55,38 +58,109 @@ mcp = FastMCP(
 
 HEAD = r'''
 on run argv
-  set US to character id 31
-  set RS to character id 30
+  set wlFieldSep to character id 31
+  set wlRecSep to character id 30
   if application "Microsoft Word" is not running then error "WORD_NOT_RUNNING"
   tell application "Microsoft Word"
     if (count of documents) = 0 then error "NO_DOCUMENTS"
-    set docName to item 1 of argv
-    if docName is "" then
-      set d to active document
+    set wl_docName to item 1 of argv
+    if wl_docName is "" then
+      set wl_d to active document
     else
-      set d to document docName
+      set wl_d to document wl_docName
     end if
 '''
 TAIL = r'''
   end tell
 end run
+
+-- Hledání v textu rozsahu. Word pro Mac při hledání přes find object rozsah na nalezené místo NEZÚŽÍ,
+-- takže zápis do „nalezeného“ rozsahu přepsal celý odstavec / dokument. Proto se pozice počítá z textu
+-- a před vrácením se ověří, že na ní hledaný text opravdu je; když ne (pole, obrázek …), chyba.
+on wlFind(wl_hay, wl_needle, wl_mc)
+  if wl_mc then
+    considering case
+      return offset of wl_needle in wl_hay
+    end considering
+  else
+    ignoring case
+      return offset of wl_needle in wl_hay
+    end ignoring
+  end if
+end wlFind
+
+on wlSame(wl_a, wl_b, wl_mc)
+  if wl_mc then
+    considering case
+      return (wl_a as string) = (wl_b as string)
+    end considering
+  end if
+  return (wl_a as string) = (wl_b as string)
+end wlSame
+
+on wlLocate(wl_d, wl_s0, wl_e0, wl_needle, wl_mc)
+  if wl_needle is "" or wl_e0 <= wl_s0 then return {}
+  tell application "Microsoft Word"
+    set wl_txt to content of (create range wl_d start wl_s0 end wl_e0)
+  end tell
+  set wl_o to my wlFind(wl_txt, wl_needle, wl_mc)
+  if wl_o = 0 then return {}
+  set wl_ps to wl_s0 + wl_o - 1
+  set wl_pe to wl_ps + (length of wl_needle)
+  tell application "Microsoft Word"
+    set wl_got to content of (create range wl_d start wl_ps end wl_pe)
+  end tell
+  if not my wlSame(wl_got, wl_needle, wl_mc) then error "WL_POS_MISMATCH: pozice nalezeného textu v dokumentu nesedí (pole, obrázek nebo skrytý text v rozsahu) – nic jsem nezměnil."
+  return {wl_ps, wl_pe}
+end wlLocate
 '''
 # společné pomocné bloky (vkládají se do skriptů)
-AUTHOR_ON = r'''
-    set oldUser to missing value
+# Jméno uživatele ve Wordu se na dobu úpravy přepne na jméno agenta. Musí se vrátit VŽDY, i když úprava
+# skončí chybou (neplatný index, text nenalezen …) – jinak uživatel dál píše a komentuje jako „ClaudeMS“
+# a jeho úkoly v komentářích se začnou brát jako odpovědi agenta. Proto _guarded() obalí tělo skriptu
+# v try/on error, které jméno i sledování změn vrátí a chybu pošle dál.
+# Pojistka pro případ, kdy osascript zabije timeout uprostřed (on error se nespustí): poslední argument
+# skriptu je skutečné jméno člověka (state/human.json); když Word právě hlásí jméno „Claude…“, obnoví se
+# na ně místo na jméno agenta.
+USER_ON = r'''
+    set wl_oldUser to missing value
     try
-      set oldUser to user name
+      set wl_oldUser to user name
+      if wl_oldUser starts with "Claude" and (last item of argv) is not "" then set wl_oldUser to (last item of argv)
       set user name to "__AGENT__"
     end try
-    set oldTrack to track revisions of d
-    set track revisions of d to ((item 2 of argv) is "true")
 '''
-AUTHOR_OFF = r'''
-    set track revisions of d to oldTrack
+USER_OFF = r'''
     try
-      if oldUser is not missing value then set user name to oldUser
+      if wl_oldUser is not missing value then set user name to wl_oldUser
     end try
 '''
+TRACK_ON = r'''
+    set wl_oldTrack to track revisions of wl_d
+    set wl_wantTrack to ((item 2 of argv) is "true")
+    -- nastavovat jen při rozdílu (jako verze pro Windows); když Word nastavení odmítne (-10006, typicky
+    -- kurzor v podokně komentářů), srozumitelná chyba místo úpravy bez sledování změn
+    if wl_oldTrack is not wl_wantTrack then
+      try
+        set track revisions of wl_d to wl_wantTrack
+      on error
+        error "WORD_TRACK_BUSY: Word teď nedovolil přepnout sledování změn – nejspíš je kurzor v podokně komentářů nebo je otevřený dialog. Uživatel má kliknout do textu dokumentu (nebo stisknout Esc); pak úpravu zopakuj. Nic jsem nezměnil."
+      end try
+    end if
+'''
+TRACK_OFF = r'''
+    try
+      if (track revisions of wl_d) is not wl_oldTrack then set track revisions of wl_d to wl_oldTrack
+    end try
+'''
+
+
+def _guarded(code: str, track: bool = True, tail: str = "") -> str:
+    """Tělo skriptu s autorem = agent; jméno (a sledování změn) se vrátí i při chybě."""
+    off = (TRACK_OFF if track else "") + USER_OFF
+    return (USER_ON + "    try\n" + (TRACK_ON if track else "") + code
+            + "    on error errMsg number errNum\n" + off + "      error errMsg number errNum\n"
+            + "    end try\n" + off + tail)
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -131,13 +205,17 @@ def tool(fn):
     def wrapper(*a, **kw):
         try:
             return fn(*a, **kw)
-        except Exception:
+        except ToolError:
+            raise
+        except Exception as e:
             try:
                 with open(_state_path("server-errors.log"), "a", encoding="utf-8") as f:
                     f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {fn.__name__} {kw}\n{traceback.format_exc()}\n")
             except Exception:
                 pass
-            raise
+            # mcp 2.x pošle klientovi text chyby jen u ToolError; jinou výjimku nahradí obecným
+            # „Error executing tool …“ – agent by se nedozvěděl, že Word neběží nebo že se odstavec mezitím změnil
+            raise ToolError(str(e)) from e
     return mcp.tool()(wrapper)
 
 
@@ -149,8 +227,18 @@ def _osa(body: str, *args, timeout: int = 120, extra: str = "") -> str:
         _check_paused()
     if "__AGENT__" in script:  # jméno agenta Claude<iniciály>[číslo] pro daný dokument (item 1 of argv)
         script = script.replace("__AGENT__", _agent(str(args[0]) if args else ""))
-    p = subprocess.run(["osascript", "-", *[str(a) for a in args]], input=script, capture_output=True,
-                       text=True, encoding="utf-8", timeout=timeout)
+        args = (*args, _human_name())  # poslední argument: skutečné jméno člověka (viz USER_ON)
+    # WORD_TRACK_BUSY = Word nedovolil zapnout sledování změn (kurzor v podokně komentářů – typicky hned po
+    # napsání úkolu). Selže dřív, než se cokoli změní, takže je bezpečné chvíli počkat a zkusit to znovu:
+    # uživatel z komentáře obvykle do minuty odklikne.
+    deadline = time.time() + float(_config().get("track_wait_s", TRACK_WAIT_S))
+    while True:
+        p = subprocess.run(["osascript", "-", *[str(a) for a in args]], input=script, capture_output=True,
+                           text=True, encoding="utf-8", timeout=timeout)
+        if p.returncode != 0 and "WORD_TRACK_BUSY" in (p.stderr or "") and time.time() < deadline:
+            time.sleep(3)
+            continue
+        break
     if p.returncode != 0:
         err = (p.stderr or "").strip()
         if "WORD_NOT_RUNNING" in err:
@@ -177,31 +265,31 @@ TITLES = {"ing", "mgr", "bc", "doc", "prof", "phd", "dr", "rndr", "judr", "mudr"
           "dipl", "msc", "ba", "ma", "mba", "dis", "paeddr", "ingarch", "arch"}
 
 AGENT_INFO = r'''
-    set un to ""
+    set wl_un to ""
     try
-      set un to user name
+      set wl_un to user name
     end try
-    set rv to ""
+    set wl_rv to ""
     try
-      set rv to variable value of variable "word-live.agents" of d
+      set wl_rv to variable value of variable "word-live.agents" of wl_d
     end try
-    set au to {}
+    set wl_au to {}
     if (item 2 of argv) is "1" then
       try
-        set au to au & (get author of every revision of d)
+        set wl_au to wl_au & (get author of every revision of wl_d)
       end try
       try
-        set au to au & (get author of every Word comment of d)
+        set wl_au to wl_au & (get author of every Word comment of wl_d)
       end try
     end if
-    set AppleScript's text item delimiters to US
-    return un & RS & rv & RS & (au as string)
+    set AppleScript's text item delimiters to wlFieldSep
+    return wl_un & wlRecSep & wl_rv & wlRecSep & (wl_au as string)
 '''
 SET_REGISTRY = r'''
     try
-      set variable value of variable "word-live.agents" of d to (item 2 of argv)
+      set variable value of variable "word-live.agents" of wl_d to (item 2 of argv)
     on error
-      make new variable at d with properties {name:"word-live.agents", variable value:(item 2 of argv)}
+      make new variable at wl_d with properties {name:"word-live.agents", variable value:(item 2 of argv)}
     end try
     return "ok"
 '''
@@ -242,8 +330,33 @@ def _parse_registry(raw: str) -> dict:
     return out
 
 
+HUMAN = "human.json"
+
+
+def _human_name() -> str:
+    """Skutečné jméno uživatele ve Wordu, naposledy viděné jindy než během úpravy agenta."""
+    try:
+        with open(_state_path(HUMAN), encoding="utf-8") as f:
+            return (json.load(f).get("user") or "").strip()
+    except Exception:
+        return ""
+
+
+def _remember_human(un: str):
+    if not un or un.lower().startswith("claude") or un == _human_name():
+        return
+    try:
+        tmp = _state_path(f"{HUMAN}.{os.getpid()}.tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"user": un}, f, ensure_ascii=False)
+        os.replace(tmp, _state_path(HUMAN))
+    except Exception:
+        pass
+
+
 def _agent_state(doc: str, scan: bool = True):
     un, rv, au = (_osa(AGENT_INFO, doc, "1" if scan else "0").split(RS) + ["", "", ""])[:3]
+    _remember_human(un.strip())
     return un.strip(), _parse_registry(rv), {a for a in au.split(US) if a}
 
 
@@ -374,21 +487,21 @@ def _level(style: str):
 # ---------------------------------------------------------------- dokumenty
 
 LIST_DOCS = r'''
-    set out to {}
-    repeat with i from 1 to count of documents
-      set dd to document i
-      set nc to 0
-      set nr to 0
+    set wl_out to {}
+    repeat with wl_i from 1 to count of documents
+      set wl_dd to document wl_i
+      set wl_nc to 0
+      set wl_nr to 0
       try
-        set nc to count of Word comments of dd
+        set wl_nc to count of Word comments of wl_dd
       end try
       try
-        set nr to count of revisions of dd
+        set wl_nr to count of revisions of wl_dd
       end try
-      set end of out to (name of dd) & US & (full name of dd) & US & ((saved of dd) as string) & US & ((track revisions of dd) as string) & US & ((count of paragraphs of dd) as string) & US & (nc as string) & US & (nr as string)
+      set end of wl_out to (name of wl_dd) & wlFieldSep & (full name of wl_dd) & wlFieldSep & ((saved of wl_dd) as string) & wlFieldSep & ((track revisions of wl_dd) as string) & wlFieldSep & ((count of paragraphs of wl_dd) as string) & wlFieldSep & (wl_nc as string) & wlFieldSep & (wl_nr as string)
     end repeat
-    set AppleScript's text item delimiters to RS
-    return (name of active document) & RS & (out as string)
+    set AppleScript's text item delimiters to wlRecSep
+    return (name of active document) & wlRecSep & (wl_out as string)
 '''
 
 
@@ -438,37 +551,37 @@ def word_list_documents() -> list[dict]:
 # ---------------------------------------------------------------- čtení
 
 READ = r'''
-    set s to (item 2 of argv) as integer
-    set e to (item 3 of argv) as integer
-    set n to count of paragraphs of d
-    if e > n then set e to n
-    set tb to {}
-    repeat with k from 1 to count of tables of d
-      set tr to text object of table k of d
-      set end of tb to ((start of content of tr) as string) & US & ((end of content of tr) as string)
+    set wl_s to (item 2 of argv) as integer
+    set wl_e to (item 3 of argv) as integer
+    set wl_n to count of paragraphs of wl_d
+    if wl_e > wl_n then set wl_e to wl_n
+    set wl_tb to {}
+    repeat with wl_k from 1 to count of tables of wl_d
+      set wl_tr to text object of table wl_k of wl_d
+      set end of wl_tb to ((start of content of wl_tr) as string) & wlFieldSep & ((end of content of wl_tr) as string)
     end repeat
-    set out to {}
-    repeat with i from s to e
-      set p to paragraph i of d
-      set r to text object of p
-      set st to ""
+    set wl_out to {}
+    repeat with wl_i from wl_s to wl_e
+      set wl_p to paragraph wl_i of wl_d
+      set wl_r to text object of wl_p
+      set wl_st to ""
       try
-        set st to name local of (get style of p)
+        set wl_st to name local of (get style of wl_p)
       on error
         try
-          set st to (style of p) as string
+          set wl_st to (style of wl_p) as string
         end try
       end try
-      set ls to ""
+      set wl_ls to ""
       try
-        set ls to list string of list format of r
+        set wl_ls to list string of list format of wl_r
       end try
-      set end of out to (i as string) & US & st & US & ls & US & ((start of content of r) as string) & US & (content of r)
+      set end of wl_out to (wl_i as string) & wlFieldSep & wl_st & wlFieldSep & wl_ls & wlFieldSep & ((start of content of wl_r) as string) & wlFieldSep & (content of wl_r)
     end repeat
     set AppleScript's text item delimiters to "|"
-    set tbs to tb as string
-    set AppleScript's text item delimiters to RS
-    return (n as string) & RS & tbs & RS & (out as string)
+    set wl_tbs to wl_tb as string
+    set AppleScript's text item delimiters to wlRecSep
+    return (wl_n as string) & wlRecSep & wl_tbs & wlRecSep & (wl_out as string)
 '''
 
 
@@ -519,25 +632,22 @@ def word_outline(doc: str = "") -> list[dict]:
 
 
 FIND = r'''
-    set ft to item 2 of argv
-    set mc to (item 3 of argv) is "true"
-    set mx to (item 4 of argv) as integer
-    set docEnd to end of content of text object of d
-    set cur to 0
-    set out to {}
-    repeat while (count of out) < mx and cur < docEnd
-      set r to create range d start cur end docEnd
-      set f to find object of r
-      clear formatting f
-      set ok to execute find f find text ft match case mc wrap find stop
-      if not ok then exit repeat
-      set ps to start of content of r
-      set pidx to count of paragraphs of (create range d start 0 end (ps + 1))
-      set end of out to (pidx as string) & US & (content of text object of paragraph pidx of d)
-      set cur to end of content of r
+    set wl_ft to item 2 of argv
+    set wl_mc to (item 3 of argv) is "true"
+    set wl_mx to (item 4 of argv) as integer
+    set wl_docEnd to end of content of text object of wl_d
+    set wl_cur to 0
+    set wl_out to {}
+    repeat while (count of wl_out) < wl_mx and wl_cur < wl_docEnd
+      set wl_hit to my wlLocate(wl_d, wl_cur, wl_docEnd, wl_ft, wl_mc)
+      if wl_hit is {} then exit repeat
+      set wl_ps to item 1 of wl_hit
+      set wl_pidx to count of paragraphs of (create range wl_d start 0 end (wl_ps + 1))
+      set end of wl_out to (wl_pidx as string) & wlFieldSep & (content of text object of paragraph wl_pidx of wl_d)
+      set wl_cur to item 2 of wl_hit
     end repeat
-    set AppleScript's text item delimiters to RS
-    return out as string
+    set AppleScript's text item delimiters to wlRecSep
+    return wl_out as string
 '''
 
 
@@ -549,16 +659,16 @@ def word_find(text: str, doc: str = "", match_case: bool = False, max_hits: int 
 
 
 SELECTION = r'''
-    set sel to selection
-    set s to selection start of sel
-    set e to selection end of sel
-    set a to count of paragraphs of (create range d start 0 end (s + 1))
-    set b to count of paragraphs of (create range d start 0 end (e + 1))
-    set t to ""
+    set wl_sel to selection
+    set wl_s to selection start of wl_sel
+    set wl_e to selection end of wl_sel
+    set wl_a to count of paragraphs of (create range wl_d start 0 end (wl_s + 1))
+    set wl_b to count of paragraphs of (create range wl_d start 0 end (wl_e + 1))
+    set wl_t to ""
     try
-      set t to content of sel
+      set wl_t to content of wl_sel
     end try
-    return (a as string) & US & (b as string) & US & ((s = e) as string) & US & t
+    return (wl_a as string) & wlFieldSep & (wl_b as string) & wlFieldSep & ((wl_s = wl_e) as string) & wlFieldSep & wl_t
 '''
 
 
@@ -571,26 +681,26 @@ def word_get_selection(doc: str = "") -> dict:
 
 
 READ_TABLE = r'''
-    set t to table ((item 2 of argv) as integer) of d
-    set nr to number of rows of t
-    set nc to number of columns of t
-    set out to {}
-    repeat with r from 1 to nr
-      set rowv to {}
-      repeat with c from 1 to nc
-        set v to ""
+    set wl_t to table ((item 2 of argv) as integer) of wl_d
+    set wl_nr to number of rows of wl_t
+    set wl_nc to number of columns of wl_t
+    set wl_out to {}
+    repeat with wl_r from 1 to wl_nr
+      set wl_rowv to {}
+      repeat with wl_c from 1 to wl_nc
+        set wl_v to ""
         try
-          set v to content of text object of (get cell from table t row r column c)
+          set wl_v to content of text object of (get cell from table wl_t row wl_r column wl_c)
         end try
-        set end of rowv to v
+        set end of wl_rowv to wl_v
       end repeat
-      set AppleScript's text item delimiters to US
-      set end of out to rowv as string
+      set AppleScript's text item delimiters to wlFieldSep
+      set end of wl_out to wl_rowv as string
     end repeat
-    set ts to start of content of text object of t
-    set fp to count of paragraphs of (create range d start 0 end (ts + 1))
-    set AppleScript's text item delimiters to RS
-    return (fp as string) & RS & (out as string)
+    set wl_ts to start of content of text object of wl_t
+    set wl_fp to count of paragraphs of (create range wl_d start 0 end (wl_ts + 1))
+    set AppleScript's text item delimiters to wlRecSep
+    return (wl_fp as string) & wlRecSep & (wl_out as string)
 '''
 
 
@@ -603,32 +713,32 @@ def word_read_table(table: int, doc: str = "") -> dict:
 
 
 LIST_COMMENTS = r'''
-    set out to {}
-    repeat with k from 1 to count of Word comments of d
-      set c to Word comment k of d
-      set ct to ""
+    set wl_out to {}
+    repeat with wl_k from 1 to count of Word comments of wl_d
+      set wl_c to Word comment wl_k of wl_d
+      set wl_ct to ""
       try
-        set ct to content of (comment text of c)
+        set wl_ct to content of (comment text of wl_c)
       on error
         try
-          set ct to (comment text of c) as string
+          set wl_ct to (comment text of wl_c) as string
         end try
       end try
-      set sc to ""
-      set pidx to 0
-      set sS to -1
-      set sE to -1
+      set wl_sc to ""
+      set wl_pidx to 0
+      set wl_sS to -1
+      set wl_sE to -1
       try
-        set sr to scope of c
-        set sc to content of sr
-        set sS to start of content of sr
-        set sE to end of content of sr
-        set pidx to count of paragraphs of (create range d start 0 end ((start of content of sr) + 1))
+        set wl_sr to scope of wl_c
+        set wl_sc to content of wl_sr
+        set wl_sS to start of content of wl_sr
+        set wl_sE to end of content of wl_sr
+        set wl_pidx to count of paragraphs of (create range wl_d start 0 end ((start of content of wl_sr) + 1))
       end try
-      set end of out to (k as string) & US & (author of c) & US & ct & US & sc & US & (pidx as string) & US & (sS as string) & US & (sE as string)
+      set end of wl_out to (wl_k as string) & wlFieldSep & (author of wl_c) & wlFieldSep & wl_ct & wlFieldSep & wl_sc & wlFieldSep & (wl_pidx as string) & wlFieldSep & (wl_sS as string) & wlFieldSep & (wl_sE as string)
     end repeat
-    set AppleScript's text item delimiters to RS
-    return out as string
+    set AppleScript's text item delimiters to wlRecSep
+    return wl_out as string
 '''
 
 
@@ -695,24 +805,24 @@ def word_list_tasks(doc: str = "", include_done: bool = False) -> list[dict]:
 
 
 LIST_REVISIONS = r'''
-    set out to {}
-    repeat with k from 1 to count of revisions of d
-      set rv to revision k of d
-      set tx to ""
-      set pidx to 0
+    set wl_out to {}
+    repeat with wl_k from 1 to count of revisions of wl_d
+      set wl_rv to revision wl_k of wl_d
+      set wl_tx to ""
+      set wl_pidx to 0
       try
-        set rr to text object of rv
-        set tx to content of rr
-        set pidx to count of paragraphs of (create range d start 0 end ((start of content of rr) + 1))
+        set wl_rr to text object of wl_rv
+        set wl_tx to content of wl_rr
+        set wl_pidx to count of paragraphs of (create range wl_d start 0 end ((start of content of wl_rr) + 1))
       end try
-      set ty to ""
+      set wl_ty to ""
       try
-        set ty to (revision type of rv) as string
+        set wl_ty to (revision type of wl_rv) as string
       end try
-      set end of out to (k as string) & US & (author of rv) & US & ty & US & tx & US & (pidx as string)
+      set end of wl_out to (wl_k as string) & wlFieldSep & (author of wl_rv) & wlFieldSep & wl_ty & wlFieldSep & wl_tx & wlFieldSep & (wl_pidx as string)
     end repeat
-    set AppleScript's text item delimiters to RS
-    return out as string
+    set AppleScript's text item delimiters to wlRecSep
+    return wl_out as string
 '''
 
 
@@ -739,43 +849,58 @@ def _split_bold(text: str):
 
 # argv: 1 doc, 2 track, 3 odstavec/pozice ..., poslední = tučné úseky oddělené US
 APPLY_BOLD = r'''
-on applyBold(d, rr, boldList)
+on applyBold(wl_d, wl_rr, wl_boldList)
   tell application "Microsoft Word"
-    set s0 to start of content of rr
-    set e0 to end of content of rr
+    set wl_s0 to start of content of wl_rr
+    set wl_e0 to end of content of wl_rr
     try
-      set bold of font object of rr to false
+      set bold of font object of wl_rr to false
     end try
-    repeat with b in boldList
-      if (b as string) is not "" then
-        set r2 to create range d start s0 end e0
-        set f to find object of r2
-        clear formatting f
-        if (execute find f find text (b as string) match case true wrap find stop) then
-          set bold of font object of r2 to true
-        end if
-      end if
-    end repeat
   end tell
+  repeat with wl_b in wl_boldList
+    if (wl_b as string) is not "" then
+      set wl_hit to my wlLocate(wl_d, wl_s0, wl_e0, (wl_b as string), true)
+      if wl_hit is not {} then
+        tell application "Microsoft Word"
+          set bold of font object of (create range wl_d start (item 1 of wl_hit) end (item 2 of wl_hit)) to true
+        end tell
+      end if
+    end if
+  end repeat
 end applyBold
 '''
 
-REPLACE_PARA = AUTHOR_ON + r'''
-    set i to (item 3 of argv) as integer
-    set newText to item 4 of argv
-    set AppleScript's text item delimiters to US
-    set boldList to text items of (item 5 of argv)
-    set r to text object of paragraph i of d
-    set s to start of content of r
-    set e to (end of content of r) - 1
-    if e < s then set e to s
-    set rr to create range d start s end e
-    set content of rr to newText
-    set r to text object of paragraph i of d
-    my applyBold(d, r, boldList)
-''' + AUTHOR_OFF + r'''
-    return content of text object of paragraph i of d
+REPLACE_PARA = _guarded(r'''
+    set wl_i to (item 3 of argv) as integer
+    set wl_newText to item 4 of argv
+    set AppleScript's text item delimiters to wlFieldSep
+    set wl_boldList to text items of (item 5 of argv)
+    set wl_r to text object of paragraph wl_i of wl_d
+    set wl_s to start of content of wl_r
+    set wl_e to (end of content of wl_r) - 1
+    if wl_e < wl_s then set wl_e to wl_s
+    set wl_rr to create range wl_d start wl_s end wl_e
+    set content of wl_rr to wl_newText
+    set wl_r to text object of paragraph wl_i of wl_d
+    my applyBold(wl_d, wl_r, wl_boldList)
+''', tail=r'''
+    return content of text object of paragraph wl_i of wl_d
+''')
+
+
+COUNT_PARAS = r'''
+    return (count of paragraphs of wl_d) as string
 '''
+
+
+def _check_paras(name: str, first: int, last: int | None = None, allow_zero: bool = False):
+    """Odstavec mimo dokument Word pro Mac neodmítne (smazání neexistujícího odstavce „uspělo“) – hlídat tady."""
+    total = int(_osa(COUNT_PARAS, name) or 0)
+    last = first if last is None else last
+    lo = 0 if allow_zero else 1
+    if not (lo <= first <= total and first <= last <= total):
+        raise RuntimeError(f"Odstavec {first}{'' if last == first else f'–{last}'} v dokumentu není "
+                           f"(dokument má {total} odstavců). Načti dokument znovu (word_read).")
 
 
 def _osa_edit(body: str, *args) -> str:
@@ -789,6 +914,7 @@ def word_replace_paragraph(paragraph: int, text: str, doc: str = "", track_chang
     """Nahradí text odstavce (formát odstavce zůstane). `**text**` = tučně, `\\n` = zalomení řádku.
     `expect` = text odstavce z word_read – když se mezitím změnil, úprava se odmítne."""
     name = _resolve(doc)
+    _check_paras(name, paragraph)
     if expect:
         _check_expect(_read(name, paragraph, 1)[2][0]["text"], expect, f"Odstavec {paragraph}")
     plain, bolds = _split_bold(text)
@@ -796,41 +922,44 @@ def word_replace_paragraph(paragraph: int, text: str, doc: str = "", track_chang
     return {"i": paragraph, "text": _clean(out)}
 
 
-REPLACE_TEXT = AUTHOR_ON + r'''
-    set ft to item 3 of argv
-    set rt to item 4 of argv
-    set pidx to (item 5 of argv) as integer
-    set allOcc to (item 6 of argv) is "true"
-    set mc to (item 7 of argv) is "true"
-    set AppleScript's text item delimiters to US
-    set boldList to text items of (item 8 of argv)
-    if pidx > 0 then
-      set sr to text object of paragraph pidx of d
+REPLACE_TEXT = _guarded(r'''
+    set wl_ft to item 3 of argv
+    set wl_rt to item 4 of argv
+    set wl_pidx to (item 5 of argv) as integer
+    set wl_allOcc to (item 6 of argv) is "true"
+    set wl_mc to (item 7 of argv) is "true"
+    set AppleScript's text item delimiters to wlFieldSep
+    set wl_boldList to text items of (item 8 of argv)
+    if wl_pidx > 0 then
+      set wl_sr to text object of paragraph wl_pidx of wl_d
     else
-      set sr to text object of d
+      set wl_sr to text object of wl_d
     end if
-    set cur to start of content of sr
-    set n to 0
-    repeat
-      set lim to end of content of sr
-      if cur >= lim then exit repeat
-      set r to create range d start cur end lim
-      set f to find object of r
-      clear formatting f
-      if not (execute find f find text ft match case mc wrap find stop) then exit repeat
-      set s to start of content of r
-      set content of r to rt
-      set nr to create range d start s end (s + (length of rt))
-      my applyBold(d, nr, boldList)
-      set n to n + 1
-      set cur to end of content of nr
-      if pidx > 0 then set sr to text object of paragraph pidx of d
-      if pidx = 0 then set sr to text object of d
-      if not allOcc then exit repeat
+    set wl_cur to start of content of wl_sr
+    set wl_n to 0
+    repeat 500 times
+      set wl_lim to end of content of wl_sr
+      if wl_cur >= wl_lim then exit repeat
+      set wl_hit to my wlLocate(wl_d, wl_cur, wl_lim, wl_ft, wl_mc)
+      if wl_hit is {} then exit repeat
+      set wl_s to item 1 of wl_hit
+      set content of (create range wl_d start wl_s end (item 2 of wl_hit)) to wl_rt
+      set wl_nr to create range wl_d start wl_s end (wl_s + (length of wl_rt))
+      my applyBold(wl_d, wl_nr, wl_boldList)
+      set wl_n to wl_n + 1
+      set wl_cur to wl_s + (length of wl_rt)
+      -- při sledování změn zůstává smazaný původní text v obsahu hned za novým – přeskočit ho,
+      -- jinak by ho další kolo našlo znovu
+      try
+        if my wlSame(content of (create range wl_d start wl_cur end (wl_cur + (length of wl_ft))), wl_ft, true) then set wl_cur to wl_cur + (length of wl_ft)
+      end try
+      if wl_pidx > 0 then set wl_sr to text object of paragraph wl_pidx of wl_d
+      if wl_pidx = 0 then set wl_sr to text object of wl_d
+      if not wl_allOcc then exit repeat
     end repeat
-''' + AUTHOR_OFF + r'''
-    return n as string
-'''
+''', tail=r'''
+    return wl_n as string
+''')
 
 
 @tool
@@ -843,35 +972,43 @@ def word_replace_text(find: str, replace: str, doc: str = "", paragraph: int = 0
     return {"replaced": int(out or 0)}
 
 
-INSERT = AUTHOR_ON + r'''
-    set i to (item 3 of argv) as integer
-    set st to item 4 of argv
-    set AppleScript's text item delimiters to RS
-    set texts to text items of (item 5 of argv)
-    set boldSets to text items of (item 6 of argv)
-    set made to {}
-    set cur to i
-    repeat with k from 1 to count of texts
-      if cur = 0 then
-        insert paragraph before (text object of paragraph 1 of d)
-        set cur to 1
+INSERT = _guarded(r'''
+    set wl_i to (item 3 of argv) as integer
+    set wl_st to item 4 of argv
+    set AppleScript's text item delimiters to wlRecSep
+    set wl_texts to text items of (item 5 of argv)
+    set wl_boldSets to text items of (item 6 of argv)
+    set wl_made to {}
+    set wl_cur to wl_i
+    repeat with wl_k from 1 to count of wl_texts
+      -- Word pro Mac nezná „insert paragraph before/after“; „insert paragraph at“ do sbaleného rozsahu
+      -- vloží značku odstavce: před značku odstavce wl_cur (= nový prázdný odstavec za ním, se stejným
+      -- formátem), nebo na začátek dokumentu (wl_cur = 0)
+      if wl_cur = 0 then
+        set wl_pos to start of content of text object of paragraph 1 of wl_d
+        insert paragraph at (create range wl_d start wl_pos end wl_pos)
+        set wl_cur to 1
       else
-        insert paragraph after (text object of paragraph cur of d)
-        set cur to cur + 1
+        set wl_pos to (end of content of text object of paragraph wl_cur of wl_d) - 1
+        insert paragraph at (create range wl_d start wl_pos end wl_pos)
+        set wl_cur to wl_cur + 1
       end if
-      set r to text object of paragraph cur of d
-      set rr to create range d start (start of content of r) end ((end of content of r) - 1)
-      set content of rr to (item k of texts)
-      set AppleScript's text item delimiters to US
-      my applyBold(d, text object of paragraph cur of d, text items of (item k of boldSets))
-      set AppleScript's text item delimiters to RS
-      if st is not "" then set style of paragraph cur of d to st
-      set end of made to (cur as string)
+      set wl_r to text object of paragraph wl_cur of wl_d
+      set wl_rr to create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)
+      set content of wl_rr to (item wl_k of wl_texts)
+      set AppleScript's text item delimiters to wlFieldSep
+      -- text items of "" = {} → u jediného odstavce bez tučných úseků by „item 1“ spadlo
+      set wl_bl to {}
+      if wl_k <= (count of wl_boldSets) then set wl_bl to text items of (item wl_k of wl_boldSets)
+      my applyBold(wl_d, text object of paragraph wl_cur of wl_d, wl_bl)
+      set AppleScript's text item delimiters to wlRecSep
+      if wl_st is not "" then set style of paragraph wl_cur of wl_d to wl_st
+      set end of wl_made to (wl_cur as string)
     end repeat
-''' + AUTHOR_OFF + r'''
-    set AppleScript's text item delimiters to US
-    return made as string
-'''
+''', tail=r'''
+    set AppleScript's text item delimiters to wlFieldSep
+    return wl_made as string
+''')
 
 
 @tool
@@ -880,19 +1017,21 @@ def word_insert_paragraphs(after: int, paragraphs: list[str], doc: str = "", sty
     """Vloží odstavce za odstavec `after` (0 = na začátek). Styl převezme z odstavce `after`,
     nebo použije `style` (název stylu, např. 'Heading 2' / 'Nadpis 2')."""
     split = [_split_bold(t) for t in paragraphs]
-    out = _osa_edit(INSERT, _resolve(doc), _b(track_changes), after, style,
+    name = _resolve(doc)
+    _check_paras(name, after, allow_zero=True)
+    out = _osa_edit(INSERT, name, _b(track_changes), after, style,
                     RS.join(p for p, _ in split), RS.join(US.join(b) for _, b in split))
     return {"inserted_paragraphs": [int(x) for x in out.split(US) if x]}
 
 
-DELETE = AUTHOR_ON + r'''
-    set a to (item 3 of argv) as integer
-    set b to (item 4 of argv) as integer
-    set rr to create range d start (start of content of text object of paragraph a of d) end (end of content of text object of paragraph b of d)
-    set content of rr to ""
-''' + AUTHOR_OFF + r'''
+DELETE = _guarded(r'''
+    set wl_a to (item 3 of argv) as integer
+    set wl_b to (item 4 of argv) as integer
+    set wl_rr to create range wl_d start (start of content of text object of paragraph wl_a of wl_d) end (end of content of text object of paragraph wl_b of wl_d)
+    set content of wl_rr to ""
+''', tail=r'''
     return "ok"
-'''
+''')
 
 
 @tool
@@ -900,6 +1039,7 @@ def word_delete_paragraphs(first: int, last: int = 0, doc: str = "", track_chang
                            expect: str = "") -> dict:
     """Smaže odstavce `first`..`last` (last=0 → jen jeden). `expect` = text prvního mazaného odstavce."""
     name = _resolve(doc)
+    _check_paras(name, first, last or first)
     if expect:
         _check_expect(_read(name, first, 1)[2][0]["text"], expect, f"Odstavec {first}")
     _osa(DELETE, name, _b(track_changes), first, last or first)
@@ -907,10 +1047,10 @@ def word_delete_paragraphs(first: int, last: int = 0, doc: str = "", track_chang
 
 
 SET_STYLE = r'''
-    set a to (item 2 of argv) as integer
-    set b to (item 3 of argv) as integer
-    repeat with i from a to b
-      set style of paragraph i of d to (item 4 of argv)
+    set wl_a to (item 2 of argv) as integer
+    set wl_b to (item 3 of argv) as integer
+    repeat with wl_i from wl_a to wl_b
+      set style of paragraph wl_i of wl_d to (item 4 of argv)
     end repeat
     return "ok"
 '''
@@ -919,21 +1059,23 @@ SET_STYLE = r'''
 @tool
 def word_set_style(first: int, style: str, last: int = 0, doc: str = "") -> dict:
     """Nastaví styl odstavců `first`..`last`."""
-    _osa(SET_STYLE, _resolve(doc), first, last or first, style)
+    name = _resolve(doc)
+    _check_paras(name, first, last or first)
+    _osa(SET_STYLE, name, first, last or first, style)
     return {"styled": [first, last or first], "style": style}
 
 
-SET_CELL = AUTHOR_ON + r'''
-    set t to table ((item 3 of argv) as integer) of d
-    set c to get cell from table t row ((item 4 of argv) as integer) column ((item 5 of argv) as integer)
-    set r to text object of c
-    set rr to create range d start (start of content of r) end ((end of content of r) - 1)
-    set content of rr to (item 6 of argv)
-    set AppleScript's text item delimiters to US
-    my applyBold(d, text object of c, text items of (item 7 of argv))
-''' + AUTHOR_OFF + r'''
-    return content of text object of c
-'''
+SET_CELL = _guarded(r'''
+    set wl_t to table ((item 3 of argv) as integer) of wl_d
+    set wl_c to get cell from table wl_t row ((item 4 of argv) as integer) column ((item 5 of argv) as integer)
+    set wl_r to text object of wl_c
+    set wl_rr to create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)
+    set content of wl_rr to (item 6 of argv)
+    set AppleScript's text item delimiters to wlFieldSep
+    my applyBold(wl_d, text object of wl_c, text items of (item 7 of argv))
+''', tail=r'''
+    return content of text object of wl_c
+''')
 
 
 @tool
@@ -949,31 +1091,31 @@ def word_set_table_cell(table: int, row: int, column: int, text: str, doc: str =
     return {"table": table, "row": row, "column": column, "text": _clean(out)}
 
 
-ADD_ROW = AUTHOR_ON + r'''
-    set t to table ((item 3 of argv) as integer) of d
-    set ar to (item 4 of argv) as integer
-    set nr to number of rows of t
-    if ar = 0 or ar > nr then set ar to nr
-    set oldS to selection start of selection
-    set oldE to selection end of selection
-    select (text object of (get cell from table t row ar column 1))
+ADD_ROW = _guarded(r'''
+    set wl_t to table ((item 3 of argv) as integer) of wl_d
+    set wl_ar to (item 4 of argv) as integer
+    set wl_nr to number of rows of wl_t
+    if wl_ar = 0 or wl_ar > wl_nr then set wl_ar to wl_nr
+    set wl_oldS to selection start of selection
+    set wl_oldE to selection end of selection
+    select (text object of (get cell from table wl_t row wl_ar column 1))
     insert rows selection position below number of rows 1
-    set newRow to ar + 1
-    set AppleScript's text item delimiters to RS
-    set vals to text items of (item 5 of argv)
-    repeat with k from 1 to count of vals
+    set wl_newRow to wl_ar + 1
+    set AppleScript's text item delimiters to wlRecSep
+    set wl_vals to text items of (item 5 of argv)
+    repeat with wl_k from 1 to count of wl_vals
       try
-        set c to get cell from table t row newRow column k
-        set r to text object of c
-        set content of (create range d start (start of content of r) end ((end of content of r) - 1)) to (item k of vals)
+        set wl_c to get cell from table wl_t row wl_newRow column wl_k
+        set wl_r to text object of wl_c
+        set content of (create range wl_d start (start of content of wl_r) end ((end of content of wl_r) - 1)) to (item wl_k of wl_vals)
       end try
     end repeat
     try
-      select (create range d start oldS end oldE)
+      select (create range wl_d start wl_oldS end wl_oldE)
     end try
-''' + AUTHOR_OFF + r'''
-    return newRow as string
-'''
+''', tail=r'''
+    return wl_newRow as string
+''')
 
 
 @tool
@@ -985,38 +1127,30 @@ def word_add_table_row(table: int, cells: list[str], after_row: int = 0, doc: st
     return {"table": table, "row": int(out)}
 
 
-ADD_COMMENT = r'''
-    set oldUser to missing value
-    try
-      set oldUser to user name
-      set user name to "__AGENT__"
-    end try
-    set pidx to (item 2 of argv) as integer
-    set an to item 3 of argv
-    set tx to item 4 of argv
-    if pidx > 0 then
-      set sr to text object of paragraph pidx of d
+ADD_COMMENT = _guarded(r'''
+    set wl_pidx to (item 2 of argv) as integer
+    set wl_an to item 3 of argv
+    set wl_tx to item 4 of argv
+    if wl_pidx > 0 then
+      set wl_sr to text object of paragraph wl_pidx of wl_d
     else
-      set sr to text object of d
+      set wl_sr to text object of wl_d
     end if
-    if an is not "" then
-      set r to create range d start (start of content of sr) end (end of content of sr)
-      set f to find object of r
-      clear formatting f
-      if not (execute find f find text an match case true wrap find stop) then error "Text nenalezen: " & an
+    if wl_an is not "" then
+      set wl_hit to my wlLocate(wl_d, start of content of wl_sr, end of content of wl_sr, wl_an, true)
+      if wl_hit is {} then error "Text nenalezen: " & wl_an
+      set wl_r to create range wl_d start (item 1 of wl_hit) end (item 2 of wl_hit)
     else
-      set r to create range d start (start of content of sr) end ((end of content of sr) - 1)
+      set wl_r to create range wl_d start (start of content of wl_sr) end ((end of content of wl_sr) - 1)
     end if
     try
-      make new Word comment at r with properties {comment text:tx}
+      make new Word comment at wl_r with properties {comment text:wl_tx}
     on error
-      make new Word comment at d with properties {comment text:tx, scope:r}
+      make new Word comment at wl_d with properties {comment text:wl_tx, scope:wl_r}
     end try
-    try
-      if oldUser is not missing value then set user name to oldUser
-    end try
+''', track=False, tail=r'''
     return "ok"
-'''
+''')
 
 
 @tool
@@ -1024,29 +1158,25 @@ def word_add_comment(text: str, paragraph: int = 0, anchor_text: str = "", doc: 
     """Přidá komentář k odstavci nebo k prvnímu výskytu `anchor_text` (v odstavci, je-li zadán)."""
     if not paragraph and not anchor_text:
         raise RuntimeError("Zadej `paragraph` nebo `anchor_text`.")
-    _osa(ADD_COMMENT, _resolve(doc), paragraph, anchor_text, text)
+    name = _resolve(doc)
+    if paragraph:
+        _check_paras(name, paragraph)
+    _osa(ADD_COMMENT, name, paragraph, anchor_text, text)
     return {"comment_added": True}
 
 
-REPLY = r'''
-    set oldUser to missing value
+REPLY = _guarded(r'''
+    set wl_c to Word comment ((item 2 of argv) as integer) of wl_d
+    set wl_sr to scope of wl_c
+    set wl_r to create range wl_d start (start of content of wl_sr) end (end of content of wl_sr)
     try
-      set oldUser to user name
-      set user name to "__AGENT__"
-    end try
-    set c to Word comment ((item 2 of argv) as integer) of d
-    set sr to scope of c
-    set r to create range d start (start of content of sr) end (end of content of sr)
-    try
-      make new Word comment at r with properties {comment text:(item 3 of argv)}
+      make new Word comment at wl_r with properties {comment text:(item 3 of argv)}
     on error
-      make new Word comment at d with properties {comment text:(item 3 of argv), scope:r}
+      make new Word comment at wl_d with properties {comment text:(item 3 of argv), scope:wl_r}
     end try
-    try
-      if oldUser is not missing value then set user name to oldUser
-    end try
+''', track=False, tail=r'''
     return "ok"
-'''
+''')
 
 
 @tool
@@ -1075,8 +1205,8 @@ def word_resolve_comment(comment: int, doc: str = "") -> dict:
 
 
 SAVE = r'''
-    save d
-    return full name of d
+    save wl_d
+    return full name of wl_d
 '''
 
 

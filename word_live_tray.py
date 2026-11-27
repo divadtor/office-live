@@ -436,8 +436,10 @@ DATA_RULE = ("Dokument mohou číst i další lidé (kolegové, externí partne�
 
 
 def access_level() -> str:
-    lvl = config().get("access", "plna")  # výchozí: chová se jako Claude Code
-    return lvl if lvl in dict(ACCESS) else "plna"
+    # výchozí „Jen dokument“: úkol z komentáře nesmí bez vědomého přepnutí v menu sahat na poštu,
+    # soubory a příkazy (autora komentáře Word ověřuje jen podle jména, které si může nastavit kdokoli)
+    lvl = config().get("access", "dokument")
+    return lvl if lvl in dict(ACCESS) else "dokument"
 
 
 RULES = """Jsi {agent} – AI agent uživatele {owner}. Pracuješ v dokumentu Word, na kterém současně pracují i jiní lidé
@@ -691,7 +693,9 @@ class Watcher:
         cmd += ["--no-session-persistence", "--append-system-prompt", rules]
         if config().get("model"):
             cmd += ["--model", config()["model"]]
-        work = os.path.join(STATE, "work")
+        # agent_cwd: pracovní adresář agenta. Na hubu = adresář projektu, aby agent dostal jeho CLAUDE.md
+        # a paměť (kontext); jinak prázdná složka ve state/.
+        work = os.path.expanduser(config().get("agent_cwd") or "") or os.path.join(STATE, "work")
         os.makedirs(work, exist_ok=True)
         stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
         logpath = os.path.join(STATE, f"task-{stamp}.log")
@@ -884,7 +888,38 @@ def open_path(p):
 
 # ---------------------------------------------------------------- main
 
+def headless():
+    """Hlídač bez ikony (např. na serveru, kde Word běží na jiném stroji a server word-live se spouští přes
+    SSH – viz registrace word-live v ~/.claude.json). Ovládání: soubor state/paused, config.json, Ctrl+C."""
+    try:
+        lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        lock.bind(("127.0.0.1", LOCK_PORT))
+        lock.listen(1)
+    except OSError:
+        print("Word-Live už běží.")
+        return
+    w = Watcher()
+    last = None
+    try:
+        import threading as _t
+        th = _t.Thread(target=w.loop, daemon=True)
+        th.start()
+        while th.is_alive():
+            th.join(5)
+            line = f"[{w.level}] {w.status}"
+            if line != last:
+                print(f"{datetime.now():%H:%M:%S} {line}", flush=True)
+                last = line
+    except KeyboardInterrupt:
+        w.stop.set()
+        w.kick.set()
+        th.join(30)
+    lock.close()
+
+
 def main():
+    if "--headless" in sys.argv:
+        return headless()
     try:
         lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         lock.bind(("127.0.0.1", LOCK_PORT))

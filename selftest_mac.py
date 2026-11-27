@@ -39,6 +39,19 @@ end run
 '''
 
 
+IDENT = r'''
+on run argv
+  tell application "Microsoft Word"
+    set un to ""
+    try
+      set un to user name
+    end try
+    return un & "|" & ((track revisions of document (item 1 of argv)) as string)
+  end tell
+end run
+'''
+
+
 def osa(script, *args):
     p = subprocess.run(["osascript", "-", *args], input=script, capture_output=True, text=True, encoding="utf-8")
     if p.returncode:
@@ -52,6 +65,7 @@ async def main():
     DOCNAME = osa(MAKE_DOC)
     print(f"Zkušební dokument: {DOCNAME}\n")
     results = []
+    before = osa(IDENT, DOCNAME)
     params = StdioServerParameters(command=sys.executable, args=[SERVER], env={**os.environ, "PYTHONIOENCODING": "utf-8"})
     async with stdio_client(params) as (r, w):
         async with ClientSession(r, w) as s:
@@ -83,6 +97,19 @@ async def main():
             await call("word_reply_comment", comment=1, text="Odpověď", doc=DOCNAME)
             await call("word_list_revisions", doc=DOCNAME)
             await call("word_read", doc=DOCNAME, start=1, count=50)
+            # úprava, která skončí chybou: jméno uživatele ve Wordu se musí i tak vrátit
+            await call("word_add_comment", text="nemá se vložit", anchor_text="TENTO TEXT V DOKUMENTU NENÍ",
+                       paragraph=2, doc=DOCNAME)
+            st, detail = results[-1][1], results[-1][3]
+            results[-1] = ("word_add_comment (chyba)", "PASS" if st == "FAIL" and "nenalezen" in detail else "FAIL",
+                           results[-1][2], detail)
+            await call("word_replace_paragraph", paragraph=9999, text="x", doc=DOCNAME)
+            st, detail = results[-1][1], results[-1][3]
+            results[-1] = ("replace_paragraph (chyba)", "PASS" if st == "FAIL" else "FAIL", results[-1][2], detail)
+
+    after = osa(IDENT, DOCNAME)
+    results.append(("jméno+sledování vráceno", "PASS" if after == before else "FAIL", "",
+                    f"před: {before}  po: {after}"))
 
     print(f"{'nástroj':28} {'výsledek':8} {'čas':6} detail")
     for n, st, t, d in results:

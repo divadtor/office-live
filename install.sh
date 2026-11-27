@@ -2,7 +2,8 @@
 # word-live – instalace MCP serveru pro Claude Code na macOS (živé úpravy dokumentů ve Wordu)
 #
 # Použití (Terminál):  bash ~/Downloads/word-live-macos/install.sh [--no-claude-md] [--python /cesta/python3]
-#                                                               [--user-name "Jméno Příjmení"]
+#                                                               [--user-name "Jméno Příjmení"] [--server-only]
+#   --server-only: jen server pro vzdálený Claude Code (přes SSH) – bez registrace, CLAUDE.md a ikony
 #
 # Co udělá:
 #   1. najde Python 3.10+ (Homebrew / python.org),
@@ -23,6 +24,7 @@ ADD_MD=1
 PY_ARG=""
 USER_NAME=""
 AUTOSTART=1
+SERVER_ONLY=0
 TH="$HOME"           # jen pro testování: --home <adresář>
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,6 +33,7 @@ while [ $# -gt 0 ]; do
     --home) TH="$2"; shift ;;
     --user-name) USER_NAME="$2"; shift ;;
     --no-autostart) AUTOSTART=0 ;;
+    --server-only) SERVER_ONLY=1; ADD_MD=0; AUTOSTART=0 ;;
     *) echo "Neznámý parametr: $1"; exit 2 ;;
   esac
   shift
@@ -84,8 +87,31 @@ printf '#!/bin/bash\nnohup "%s" "%s" >/dev/null 2>&1 &\n' "$VPY" "$DEST/word_liv
 chmod +x "$DEST/Word-Live.command"
 c_ok "$DEST"
 
+if [ "$SERVER_ONLY" = "1" ]; then
+  # Claude Code běží jinde (hub) a server spouští přes SSH – tady jen ověřit, že naběhne a vidí Word
+  step "Ověření (jen server, Claude Code běží na jiném stroji)"
+  "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/server_mac.py" || { echo "Server se nespustil – viz chyba výše."; exit 1; }
+  printf '\n\033[32mHotovo.\033[0m Server je v %s, spouští ho vzdálený Claude Code přes SSH.\n' "$DEST"
+  exit 0
+fi
+
 step "Registrace v Claude Code"
-"$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+# Přednostně přes `claude mcp`: ~/.claude.json si drží v paměti i běžící Claude Code / aplikace Claude
+# a při dalším zápisu by přímou úpravu souboru přepsal (registrace by tiše zmizela).
+CC="$(command -v claude || true)"
+if [ -n "$CC" ] && [ "$TH" = "$HOME" ]; then
+  "$CC" mcp remove --scope user word-live >/dev/null 2>&1 || true
+  JSON="$("$VPY" -c 'import json,sys; print(json.dumps({"type": "stdio", "command": sys.argv[1], "args": [sys.argv[2]], "env": {"PYTHONIOENCODING": "utf-8"}}))' "$VPY" "$DEST/server_mac.py")"
+  if "$CC" mcp add-json --scope user word-live "$JSON" >/dev/null; then
+    c_ok "zaregistrováno přes claude mcp (uživatelská úroveň)"
+  else
+    c_warn "claude mcp add-json selhal – zapisuji přímo do ~/.claude.json"
+    "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+  fi
+else
+  "$VPY" "$DEST/register.py" add "$TH/.claude.json" "$VPY" "$DEST/server_mac.py"
+  c_warn "zapsáno přímo do ~/.claude.json – pokud běží aplikace Claude, ukončete ji a spusťte instalaci znovu"
+fi
 
 step "Ověření"
 echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word – povolte)"

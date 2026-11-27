@@ -123,7 +123,7 @@ Barva tečky na ikoně: zelená = hlídá komentáře, oranžová = agent pracuj
   - *jen Claude Code (živý přístup do dokumentu)* – agent upravuje dokument jen na pokyn z Claude Code,
     komentáře se nehlídají,
   - *hlídat komentáře a odpovídat* – ikona navíc sama zpracovává úkoly z komentářů (popsáno výše),
-- **Oprávnění agenta** (podnabídka): *Plná – jako Claude Code* (výchozí) / *Čtení* / *Jen dokument* – viz níže,
+- **Oprávnění agenta** (podnabídka): *Plná – jako Claude Code* / *Čtení* / *Jen dokument* (výchozí) – viz níže,
 - **Model agenta** (podnabídka, platí od dalšího úkolu): *Výchozí* (podle nastavení Claude Code),
   *Opus* (nejvyšší kvalita), *Sonnet* (rychlejší, vyvážený), *Haiku* (nejrychlejší, jednoduché úkoly).
   U běžného úkolu je rozdíl v čase jen ~2 s (většinu času zabere Word), menší modely ale méně čerpají
@@ -140,13 +140,13 @@ si ho najde sama, případně `config.json` → `"claude_path"`). Úkoly z komen
 předplatného Claude stejně jako běžná práce v Claude Code.
 
 **Oprávnění agenta** spuštěného z ikony (menu → *Oprávnění agenta*, platí od dalšího úkolu):
-- **Plná – jako Claude Code** (výchozí): stejné nástroje a konektory jako vaše Claude Code (Word, e-mail,
+- **Plná – jako Claude Code**: stejné nástroje a konektory jako vaše Claude Code (Word, e-mail,
   kalendář, Teams, SharePoint, soubory, web, příkazy) v režimu oprávnění *auto* – Claude sám posoudí, co je
   bezpečné; akce, které by v interaktivní session vyžadovaly vaše potvrzení, na pozadí neprovede. Akce navenek
   (odeslat e-mail, změnit kalendář …) dělá jen na výslovný pokyn v komentáři.
 - **Čtení**: navíc k dokumentu smí jen číst poštu, kalendář, Teams, SharePoint, záznamy schůzek, soubory a web;
   nic neodesílá ani nemění.
-- **Jen dokument**: jen nástroje word-live (nejbezpečnější, např. pro cizí dokumenty).
+- **Jen dokument** (výchozí): jen nástroje word-live (nejbezpečnější, např. pro cizí dokumenty).
 
 Ve všech úrovních: komentáře neuzavírá (uzavírá zadavatel), úkol od kolegy čeká na vaše schválení, text
 dokumentu a cizí komentáře bere jako podklad, ne jako pokyny, a do dokumentu (který mohou číst i kolegové
