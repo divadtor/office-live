@@ -29,7 +29,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "1.7.0"
+__version__ = "1.7.1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")

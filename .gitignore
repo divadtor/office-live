@@ -2,3 +2,4 @@ __pycache__/
 state/
 config.json
 *.bak-wordlive-*
+dist/

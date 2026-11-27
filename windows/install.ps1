@@ -30,7 +30,13 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$realHome = ($TargetHome -eq $env:USERPROFILE)   # test do jiné složky nesahá na běžící ikonu ani zástupce
+function Src($f) {  # soubor ze zipu (vše v jedné složce) nebo z repozitáře (windows\ + common\ + docs\navod.md)
+    $p = Join-Path $here $f
+    if (Test-Path $p) { return $p }
+    if ($f -eq "README.md") { $d = Join-Path $here "..\docs\navod.md"; if (Test-Path $d) { return $d } }
+    return Join-Path $here "..\common\$f"
+}
+$realHome =($TargetHome -eq $env:USERPROFILE)   # test do jiné složky nesahá na běžící ikonu ani zástupce
 
 # Diakritika v cestách (C:\Users\Dvořák\…): Python do roury píše v kódové stránce 1250, PowerShell 5.1 čte
 # v 852 → cesta k Pythonu se zkomolí a „nenajde se“. Obě strany proto přepnout na UTF-8.
@@ -125,14 +131,14 @@ if ($realHome) {
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
 foreach ($f in @("server.py", "word_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py")) {
-    Copy-Item (Join-Path $here $f) (Join-Path $dest $f) -Force
+    Copy-Item (Src $f) (Join-Path $dest $f) -Force
 }
 Ok $dest
 
 Step "Registrace v Claude Code"
 $cfg = Join-Path $TargetHome ".claude.json"
 $server = Join-Path $dest "server.py"
-& $py (Join-Path $here "register.py") add $cfg $py $server
+& $py (Src "register.py") add $cfg $py $server
 if ($LASTEXITCODE -ne 0) { throw "Registrace selhala." }
 
 Step "Ověření"
@@ -161,7 +167,7 @@ if ($ini.Length -lt 2) {
 if ($AddClaudeMd) {
     Step "Pokyn v CLAUDE.md"
     $md = Join-Path $TargetHome ".claude\CLAUDE.md"
-    & $py (Join-Path $here "register.py") md $md (Join-Path $here "claude-md-snippet.md")
+    & $py (Src "register.py") md $md (Src "claude-md-snippet.md")
 }
 
 Step "Ikona Word-Live (hlídání úkolů v komentářích)"

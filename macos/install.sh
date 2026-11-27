@@ -20,6 +20,12 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# soubor ze zipu (vše v jedné složce) nebo z repozitáře (macos/ + common/ + docs/navod.md)
+src() {
+  if [ -f "$HERE/$1" ]; then echo "$HERE/$1"
+  elif [ "$1" = "README.md" ] && [ -f "$HERE/../docs/navod.md" ]; then echo "$HERE/../docs/navod.md"
+  else echo "$HERE/../common/$1"; fi
+}
 ADD_MD=1
 PY_ARG=""
 USER_NAME=""
@@ -80,7 +86,7 @@ c_ok "venv: $DEST/venv"
 step "Kopírování serveru"
 pkill -f "word_live_tray.py" 2>/dev/null || true   # běžící ikonu (starou verzi) ukončit
 for f in server_mac.py word_live_tray.py README.md selftest.py selftest_mac.py register.py uninstall.sh claude-md-snippet.md; do
-  cp "$HERE/$f" "$DEST/$f"
+  cp "$(src "$f")" "$DEST/$f"
 done
 chmod +x "$DEST/uninstall.sh"
 printf '#!/bin/bash\nnohup "%s" "%s" >/dev/null 2>&1 &\n' "$VPY" "$DEST/word_live_tray.py" > "$DEST/Word-Live.command"
@@ -137,7 +143,7 @@ fi
 if [ "$ADD_MD" = "1" ]; then
   step "Pokyn v CLAUDE.md"
   mkdir -p "$TH/.claude"
-  "$VPY" "$DEST/register.py" md "$TH/.claude/CLAUDE.md" "$HERE/claude-md-snippet.md"
+  "$VPY" "$DEST/register.py" md "$TH/.claude/CLAUDE.md" "$(src claude-md-snippet.md)"
 fi
 
 step "Ikona Word-Live (hlídání úkolů v komentářích)"
