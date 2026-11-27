@@ -128,7 +128,21 @@ step "Ověření"
 echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word – povolte)"
 "$VPY" "$DEST/selftest.py" "$VPY" "$DEST/server_mac.py" || { echo "Server se nespustil – viz chyba výše."; exit 1; }
 
-step "Jméno agenta ve Wordu (Claude + iniciály)"
+step "OpenAI Codex (volitelně)"
+CODEX_BIN="$("$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); import office_live_tray as T; print(T.find_codex() or "")' "$DEST")"
+if [ -n "$CODEX_BIN" ]; then
+  "$VPY" "$DEST/register.py" codex "$TH/.codex/config.toml" "$VPY" "$DEST/server_mac.py" word-live
+  if [ "$ADD_MD" = "1" ]; then "$VPY" "$DEST/register.py" md "$TH/.codex/AGENTS.md" "$(src claude-md-snippet.md)"; fi
+  if [ -z "$(command -v claude || true)" ]; then
+    "$VPY" -c 'import json,os,sys; p=sys.argv[1]; c=json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}; c.setdefault("agent","codex"); json.dump(c, open(p,"w",encoding="utf-8"), ensure_ascii=False, indent=1)' "$DEST/config.json"
+    c_ok "Claude Code nenalezen – úkoly z komentářů bude zpracovávat Codex (změna v menu ikony → AI agent)"
+  fi
+  c_ok "Codex: $CODEX_BIN"
+else
+  c_ok "OpenAI Codex nenalezen – server je jen pro Claude Code"
+fi
+
+step "Jméno agenta ve Wordu (Claude / Codex + iniciály)"
 CFG="$DEST/config.json"
 WHO=""
 if [ -n "$USER_NAME" ]; then  # doplnit do config.json (ostatní nastavení ikony zachovat)
@@ -140,7 +154,8 @@ fi
 [ -n "$WHO" ] || WHO="$(id -F 2>/dev/null || true)"
 [ -n "$WHO" ] || WHO="$USER"
 INI="$("$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from server_mac import _initials; print(_initials(sys.argv[2]))' "$DEST" "$WHO")"
-c_ok "uživatel: $WHO → agent ve Wordu: Claude$INI (při shodě iniciál v dokumentu Claude${INI}2 …)"
+PRE="$("$VPY" -c 'import json,os,sys; p=os.path.join(sys.argv[1],"config.json"); c=json.load(open(p,encoding="utf-8")) if os.path.exists(p) else {}; print("Codex" if (c.get("agent") or "").lower()=="codex" else "Claude")' "$DEST")"
+c_ok "uživatel: $WHO → agent ve Wordu: $PRE$INI (při shodě iniciál v dokumentu $PRE${INI}2 …)"
 if [ "${#INI}" -lt 2 ]; then
   c_warn "Jméno nevypadá jako 'Jméno Příjmení'. Nastavte ho:  bash install.sh --user-name \"Jméno Příjmení\""
 fi

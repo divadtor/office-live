@@ -15,6 +15,9 @@ if [ -n "$PYX" ] && [ -f "$DEST/register.py" ] && [ -f "$TH/.claude.json" ]; the
 else
   echo "Registraci odeberte ručně: v $TH/.claude.json smažte položku mcpServers.word-live"
 fi
+if [ -n "$PYX" ] && [ -f "$DEST/register.py" ] && [ -f "$TH/.codex/config.toml" ]; then
+  "$PYX" "$DEST/register.py" codex-remove "$TH/.codex/config.toml" word-live
+fi
 pkill -f "(word|office)_live_tray.py" 2>/dev/null || true
 rm -f "$TH/Library/LaunchAgents/cz.zcu.word-live.plist" "$TH/Library/LaunchAgents/cz.zcu.office-live.plist"
 rm -rf "$DEST"

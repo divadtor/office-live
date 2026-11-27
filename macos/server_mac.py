@@ -30,7 +30,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
@@ -126,7 +126,7 @@ USER_ON = r'''
     set wl_oldUser to missing value
     try
       set wl_oldUser to user name
-      if wl_oldUser starts with "Claude" and (last item of argv) is not "" then set wl_oldUser to (last item of argv)
+      if (wl_oldUser starts with "Claude" or wl_oldUser starts with "Codex") and (last item of argv) is not "" then set wl_oldUser to (last item of argv)
       set user name to "__AGENT__"
     end try
 '''
@@ -343,7 +343,7 @@ def _human_name() -> str:
 
 
 def _remember_human(un: str):
-    if not un or un.lower().startswith("claude") or un == _human_name():
+    if not un or un.lower().startswith(("claude", "codex")) or un == _human_name():
         return
     try:
         tmp = _state_path(f"{HUMAN}.{os.getpid()}.tmp")
@@ -362,7 +362,7 @@ def _agent_state(doc: str, scan: bool = True):
 
 def _owner(word_user: str) -> str:
     name = (_config().get("user_name") or "").strip()
-    if not name and word_user and not word_user.lower().startswith("claude"):
+    if not name and word_user and not word_user.lower().startswith(("claude", "codex")):
         name = word_user
     if not name:
         try:  # celé jméno účtu macOS
@@ -381,7 +381,7 @@ def _agent(doc: str, register: bool = True, state=None) -> str:
             return k
     name = (_config().get("agent_name") or "").strip()
     if not name:
-        base = "Claude" + (_initials(owner) or "X")
+        base = ("Codex" if (_config().get("agent") or "").lower() == "codex" else "Claude") + (_initials(owner) or "X")
         taken = set(reg) | {a for a in authors if a.startswith(base)}
         name, n = base, 1
         while name in taken:
@@ -416,7 +416,7 @@ MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK = "⏳", "✅", "❌", "�
 def _mentions(text: str, agent: str, by_owner: bool) -> bool:
     if re.search(rf"@{re.escape(agent)}(?![A-Za-z0-9])", text or "", re.I):
         return True
-    return by_owner and bool(re.search(r"@Claude(?![A-Za-z0-9])", text or "", re.I))
+    return by_owner and bool(re.search(r"@(Claude|Codex)(?![A-Za-z0-9])", text or "", re.I))
 
 
 def _task_state(msgs: list[dict], agent: str, owner: str):
@@ -437,7 +437,7 @@ def _task_state(msgs: list[dict], agent: str, owner: str):
             elif t.startswith(MARK_WAIT):
                 state = "waiting_approval"
             continue
-        if re.search(r"@Claude[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
+        if re.search(r"@(Claude|Codex)[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
             continue  # zpráva výslovně pro jiného agenta
         by_owner = _is_owner(m["author"], owner)
         follow_up = engaged and (by_owner or m["author"] in requesters)

@@ -160,7 +160,26 @@ if (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Excel.Application\CurVer" -Err
     if ($LASTEXITCODE -ne 0) { Warn "excel-live se nespustil – Word funguje dál, viz chyba výše." }
 } else { Warn "Microsoft Excel nebyl nalezen – excel-live se neregistruje." }
 
-Step "Jméno agenta ve Wordu (Claude + iniciály)"
+Step "OpenAI Codex (volitelně)"
+$codex = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); import office_live_tray as T; print(T.find_codex() or '')" $dest
+$claudeBin = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); import office_live_tray as T; print(T.find_claude() or '')" $dest
+if ($codex) {
+    $ctoml = Join-Path $TargetHome ".codex\config.toml"
+    & $py (Src "register.py") codex $ctoml $py $server "word-live"
+    if (Test-Path (Join-Path $dest "excel_server.py")) {
+        if (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Excel.Application\CurVer" -ErrorAction SilentlyContinue) {
+            & $py (Src "register.py") codex $ctoml $py (Join-Path $dest "excel_server.py") "excel-live"
+        }
+    }
+    if ($AddClaudeMd) { & $py (Src "register.py") md (Join-Path $TargetHome ".codex\AGENTS.md") (Src "claude-md-snippet.md") }
+    if (-not $claudeBin) {
+        & $py -c "import json, os, sys; p = sys.argv[1]; c = json.load(open(p, encoding='utf-8')) if os.path.exists(p) else {}; c.setdefault('agent', 'codex'); json.dump(c, open(p, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)" (Join-Path $dest "config.json")
+        Ok "Claude Code nenalezen – úkoly z komentářů bude zpracovávat Codex (změna v menu ikony → AI agent)"
+    }
+    Ok "Codex: $codex"
+} else { Ok "OpenAI Codex nenalezen – servery jsou jen pro Claude Code (po instalaci Codexu spusťte instalaci znovu)" }
+
+Step "Jméno agenta ve Wordu (Claude / Codex + iniciály)"
 $cfgFile = Join-Path $dest "config.json"
 $who = $null
 if ($UserName) {  # doplnit do config.json (ostatní nastavení ikony – oprávnění, model, SSH – zachovat)
@@ -174,7 +193,8 @@ if (-not $who) {
 }
 if (-not $who) { $who = $env:USERNAME }
 $ini = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); from server import _initials; print(_initials(sys.argv[2]))" $dest $who
-Ok "uživatel: $who → agent ve Wordu: Claude$ini (při shodě iniciál v dokumentu Claude${ini}2 …)"
+$pre = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); from server import _prefix; print(_prefix())" $dest
+Ok "uživatel: $who → agent ve Wordu: $pre$ini (při shodě iniciál v dokumentu $pre${ini}2 …)"
 if ($ini.Length -lt 2) {
     Warn "Jméno uživatele ve Wordu nevypadá jako 'Jméno Příjmení'. Nastavte ho: install.ps1 -UserName 'Jméno Příjmení'"
 }
@@ -218,4 +238,4 @@ if ($realHome -and (Test-Path $old)) {   # dřívější word-live: nastavení p
 
 Write-Host "`nHotovo. Spusťte NOVOU session Claude Code (desktop app nebo 'claude' v terminálu) –" -ForegroundColor Green
 Write-Host "servery word-live a excel-live se načtou při startu session. Vyzkoušejte: 'jaké dokumenty mám otevřené ve Wordu?'" -ForegroundColor Green
-Write-Host "Úkoly můžete zadávat i komentářem ve Wordu: '@Claude$ini zkrať tento odstavec' – ikona Office-Live ho zpracuje sama (ve Wordu i v Excelu)." -ForegroundColor Green
+Write-Host "Úkoly můžete zadávat i komentářem ve Wordu: '@$pre$ini zkrať tento odstavec' – ikona Office-Live ho zpracuje sama (ve Wordu i v Excelu)." -ForegroundColor Green

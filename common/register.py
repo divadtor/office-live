@@ -2,7 +2,9 @@
 """Přidá / odebere server word-live v ~/.claude.json (uživatelská úroveň Claude Code).
    register.py add <cesta .claude.json> <python.exe> <server.py> [jméno, výchozí word-live]
    register.py remove <cesta .claude.json> [jméno]
-   register.py md <cesta CLAUDE.md> <claude-md-snippet.md>   (doplní / aktualizuje pokyn)"""
+   register.py md <cesta CLAUDE.md> <claude-md-snippet.md>   (doplní / aktualizuje pokyn)
+   register.py codex <~/.codex/config.toml> <python.exe> <server.py> <jméno>   (registrace v OpenAI Codex)
+   register.py codex-remove <~/.codex/config.toml> <jméno>"""
 import hashlib, json, os, shutil, sys, time
 
 NAME = "word-live"
@@ -82,10 +84,53 @@ def update_md(md, snippet_path):
     print(f"   OK  {msg}")
 
 
+def _toml_drop(text, name):
+    """Odebere z config.toml tabulky [mcp_servers.<name>] a [mcp_servers.<name>.…]."""
+    out, skip = [], False
+    heads = (f"[mcp_servers.{name}]", f"[mcp_servers.{name}.", f'[mcp_servers."{name}"]', f'[mcp_servers."{name}".')
+    for line in text.splitlines(keepends=True):
+        st = line.strip()
+        if st.startswith("["):
+            skip = st.startswith(heads)
+        if not skip:
+            out.append(line)
+    return "".join(out).rstrip(NL) + (NL if out else "")
+
+
+def codex_register(path, py, server, name, remove=False):
+    """Registrace MCP serveru v OpenAI Codex (~/.codex/config.toml). Nástroje se schvalují automaticky
+    (default_tools_approval_mode = "approve") – jinak by je Codex na pozadí (codex exec) odmítl volat."""
+    old = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            old = f.read()
+    new = _toml_drop(old, name)
+    if not remove:
+        q = lambda v: json.dumps(v, ensure_ascii=False)  # TOML basic string = JSON string
+        block = [f"[mcp_servers.{name}]", f"command = {q(py)}", f"args = [{q(server)}]",
+                 "startup_timeout_sec = 30", "tool_timeout_sec = 120", 'default_tools_approval_mode = "approve"', "",
+                 f"[mcp_servers.{name}.env]", 'PYTHONIOENCODING = "utf-8"', ""]
+        new += (NL if new else "") + NL.join(block)
+    if new == old:
+        print(f"   OK  Codex: registrace {name} je aktuální")
+        return
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    if old:
+        bak = f"{path}.bak-officelive-{time.strftime('%Y%m%d-%H%M%S')}"
+        shutil.copy2(path, bak)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(new)
+    print(f"   OK  Codex: {name} {'odebrán z' if remove else 'zaregistrován v'} {path}")
+
+
 def main():
     action, path = sys.argv[1], sys.argv[2]
     if action == "md":
         return update_md(path, sys.argv[3])
+    if action == "codex":
+        return codex_register(path, sys.argv[3], sys.argv[4], sys.argv[5])
+    if action == "codex-remove":
+        return codex_register(path, "", "", sys.argv[3], remove=True)
     name = (sys.argv[5] if action == "add" else sys.argv[3]) if len(sys.argv) > (5 if action == "add" else 3) else NAME
     data = load(path)
     servers = data.setdefault("mcpServers", {})

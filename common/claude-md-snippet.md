@@ -2,7 +2,7 @@
 - Dokumenty otevřené ve Wordu upravuj přes nástroje `word_*` (server `word-live`,
   README v `.claude/tools/office-live/` v domovské složce). Změny se projeví hned v otevřeném okně.
 - Výchozí režim: sledované změny. Dokument neukládej bez pokynu.
-- **Jméno agenta ve Wordu: `Claude<iniciály uživatele>`** (Martin Sirový → ClaudeMS). Když v dokumentu
+- **Jméno agenta ve Wordu: `Claude<iniciály uživatele>`** (s OpenAI Codex `Codex<iniciály>`) (Martin Sirový → ClaudeMS). Když v dokumentu
   už stejné jméno má agent jiného člověka, přidá se číslo (ClaudeMS2, ClaudeMS3 …). Jméno přiděluje
   server a pamatuje si ho v dokumentu; svoje jméno zjistíš ve `word_list_documents` (pole `agent`).
 - **Souběžná práce:** v dokumentu mohou současně psát lidé i jejich agenti (jako při běžné online

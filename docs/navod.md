@@ -4,7 +4,7 @@ Doplněk (MCP server) pro **Claude Code**, který umožní Claudovi číst a upr
 **otevřené v Microsoft Wordu**. Změny se objeví okamžitě v otevřeném okně – bez zavírání
 a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se zapnutým AutoSave.
 
-Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Office-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27, 1.8.0 (excel-live: živá práce se sešity v Excelu, log změn ClaudeLog s vrácením) 2026-11-27, **2.0.0 – Office-Live** (jedna aplikace pro Word i Excel: ikona Office-Live hlídá komentáře v obou, menu *Aplikace*, tunel SSH i pro Excel; instalace do `.claude/tools/office-live`, převezme nastavení z word-live) 2026-11-27.
+Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Office-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27, 1.8.0 (excel-live: živá práce se sešity v Excelu, log změn ClaudeLog s vrácením) 2026-11-27, **2.0.0 – Office-Live** (jedna aplikace pro Word i Excel: ikona Office-Live hlídá komentáře v obou, menu *Aplikace*, tunel SSH i pro Excel; instalace do `.claude/tools/office-live`, převezme nastavení z word-live) 2026-11-27, **2.1.0** (podpora OpenAI Codex místo Claude Code – agent CodexXY; nová duhová ikona) 2026-11-27.
 
 Zdrojový kód: https://github.com/martinsirovy/office-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/latest) (zipy pro Windows a Mac).
@@ -19,7 +19,8 @@ Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/la
 
 ## Požadavky
 - Desktopový **Microsoft Word** (Microsoft 365 / Office 2016+, na Macu Word 16+).
-- **Claude Code** – desktopová aplikace Claude (karta Code) nebo `claude` v terminálu.
+- **Claude Code** – desktopová aplikace Claude (karta Code) nebo `claude` v terminálu – **nebo OpenAI Codex**
+  (aplikace Codex / `codex` CLI, viz kapitola *OpenAI Codex místo Claude Code*).
 - **Python 3.10+**
   - Windows: když chybí, instalátor nabídne instalaci Pythonu 3.13 **pro všechny uživatele do
     `C:\Program Files\Python313`** (winget; Windows si vyžádá potvrzení správce; bez dotazu `-InstallPython`).
@@ -166,6 +167,23 @@ kdyby dělalo potíže), `"screen_freeze": true` (během úpravy nepřekreslovat
 
 **Rychlost** (dokument o 500 odstavcích): osnova i čtení dokumentu < 1 s (čte se celý dokument naráz jako
 XML), úprava odstavce / buňky ~1–2 s, úkol z komentáře od zadání po odpověď ✅ ~20 s (převzetí do ~10 s).
+
+## OpenAI Codex místo Claude Code – od 2.1
+Office-Live funguje i s **OpenAI Codex** (aplikace Codex nebo `codex` CLI) – pro kolegy, kteří mají ChatGPT místo
+Claude. Instalátor Codex najde sám a zaregistruje do něj servery word-live a excel-live (`~/.codex/config.toml`,
+se zálohou; nástroje se schvalují automaticky – `default_tools_approval_mode = "approve"`) a pokyny doplní do
+`~/.codex/AGENTS.md`. V Codexu pak stačí napsat *„Jaké dokumenty mám otevřené ve Wordu?“*.
+
+- **Úkoly z komentářů:** v menu ikony **AI agent → Codex (OpenAI)**. Ikona pak úkoly spouští přes `codex exec`
+  (na pozadí, aplikace Codex nemusí být otevřená). Když je nainstalovaný jen Codex, instalátor ho nastaví sám.
+- **Jméno agenta** se řídí volbou: s Codexem vystupuje ve Wordu i v Excelu jako **`Codex<iniciály>`** (CodexMS).
+  Úkol mu zadáte `@CodexMS …`, od vlastníka stačí i obecné `@Codex` nebo `@Claude`.
+- **Oprávnění** (menu *Oprávnění agenta*) se u Codexu převádí takto: *Jen dokument* = jen nástroje word-live /
+  excel-live (bez vaší konfigurace Codexu, sandbox jen pro čtení); *Čtení* = vaše konfigurace Codexu, sandbox jen
+  pro čtení; *Plná* = `--approve-for-me` (obdoba režimu auto v Claude Code – žádosti o schválení posoudí
+  automatická kontrola). Uzavírání komentářů a ukládání má agent z ikony vždy zakázané.
+- Model Codexu: `config.json` → `"codex_model"` (jinak výchozí model Codexu). Claude Code přes SSH je jen pro
+  Claude Code.
 
 ## Claude Code na vzdáleném serveru (SSH) – od 1.7.0
 Když Claude Code používáte na serveru (přes SSH) a Word máte na svém počítači, ikona Office-Live je propojí:

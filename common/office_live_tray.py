@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -110,6 +110,65 @@ def find_claude() -> str | None:
                 f"{home}/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude"]
     hits = [h for pat in pats for h in glob.glob(pat) if os.path.isfile(h)]
     return max(hits, key=os.path.getmtime) if hits else None
+
+
+def find_codex() -> str | None:
+    """Najde OpenAI Codex CLI (config.json „codex_path“ → PATH → aplikace Codex → npm …)."""
+    p = config().get("codex_path")
+    if p and os.path.exists(p):
+        return p
+    p = shutil.which("codex")
+    if p:
+        return p
+    home = os.path.expanduser("~")
+    if IS_WIN:
+        la, ad = os.environ.get("LOCALAPPDATA", ""), os.environ.get("APPDATA", "")
+        pats = [rf"{la}\OpenAI\Codex\bin\*\codex.exe", rf"{ad}\npm\codex.cmd", rf"{home}\.local\bin\codex.exe"]
+    else:
+        pats = ["/Applications/Codex.app/Contents/Resources/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex",
+                f"{home}/.local/bin/codex", f"{home}/.npm-global/bin/codex"]
+    hits = [h for pat in pats for h in glob.glob(pat) if os.path.isfile(h)]
+    return max(hits, key=os.path.getmtime) if hits else None
+
+
+AGENTS_AI = [("claude", "Claude Code (Anthropic)"), ("codex", "Codex (OpenAI)")]
+
+
+def agent_ai() -> str:
+    """Který AI agent zpracovává úkoly z komentářů (config.json → "agent"); určuje i jméno ClaudeXY / CodexXY."""
+    a = (config().get("agent") or "claude").lower()
+    return a if a in dict(AGENTS_AI) else "claude"
+
+
+def toml_inline(d: dict) -> str:
+    return "{" + ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in d.items()) + "}"
+
+
+# nástroje, které agent z ikony nesmí volat (komentáře uzavírá zadavatel, ukládá uživatel)
+NEVER_TOOLS = {"word-live": ["word_resolve_comment", "word_save"], "excel-live": ["excel_save"]}
+
+
+def codex_cmd(exe: str, level: str, servers: list, work: str) -> list:
+    """`codex exec` pro úkol z komentáře. Servery word-live / excel-live se předají přepínači -c (bez zásahu do
+    ~/.codex/config.toml) s automatickým schvalováním jejich nástrojů – jinak je Codex na pozadí odmítne volat."""
+    cmd = [exe, "exec", "--skip-git-repo-check", "--ephemeral", "--color", "never", "-C", work]
+    if level == "dokument":  # jen naše nástroje: bez uživatelské konfigurace (pluginy, další MCP servery)
+        cmd += ["--ignore-user-config", "-s", "read-only"]
+    elif level == "cteni":
+        cmd += ["-s", "read-only"]
+    else:  # plna – obdoba režimu auto v Claude Code: žádosti o schválení posoudí automatická kontrola
+        cmd += ["--approve-for-me"]
+    for name in servers:
+        e, pre = server_entry("agent", name), f"mcp_servers.{name}"
+        cmd += ["-c", f"{pre}.command={json.dumps(e['command'])}",
+                "-c", f"{pre}.args={json.dumps(e.get('args', []))}",
+                "-c", f"{pre}.env={toml_inline(e.get('env') or {})}",
+                "-c", f'{pre}.default_tools_approval_mode="approve"',
+                "-c", f"{pre}.startup_timeout_sec=30",
+                "-c", f"{pre}.disabled_tools={json.dumps(NEVER_TOOLS.get(name, []))}"]
+    if config().get("codex_model"):
+        cmd += ["-m", config()["codex_model"]]
+    return cmd + ["-"]  # zadání ze stdin
 
 
 def app_on(app: str) -> bool:
@@ -581,6 +640,7 @@ class Watcher:
         self.kick = threading.Event()
         self.icon = None
         self.claude = find_claude()
+        self.codex = find_codex()
         self.last_done = ""
         self.remote = Remote()
         if config().get("ssh_host"):
@@ -742,7 +802,19 @@ class Watcher:
     def start_task(self, t):
         k = self.key(t)
         self.handled.add(k)
-        host = config().get("ssh_host", "")
+        ai = agent_ai()
+        host = config().get("ssh_host", "") if ai == "claude" else ""  # tunel SSH je pro Claude Code
+        if ai == "codex":
+            if not self.codex or not os.path.exists(self.codex):
+                self.codex = find_codex()
+            if not self.codex:
+                try:
+                    self.reply(t, f"❌ {t['agent']}: na tomto počítači nebyl nalezen OpenAI Codex – úkol nelze spustit "
+                                  f"(v ikoně Office-Live lze přepnout na Claude Code).")
+                except Exception:
+                    self.handled.discard(k)
+                log("Codex nenalezen – nainstalujte aplikaci Codex nebo nastavte codex_path v config.json")
+                return
         if host and self.remote.state != "up":
             try:
                 self.reply(t, f"❌ {t['agent']}: Claude Code na serveru {host} není dostupný – tunel SSH není "
@@ -752,9 +824,9 @@ class Watcher:
                 self.handled.discard(k)
             log(f"úkol odmítnut – SSH {host} nepřipojen: {self.remote.msg}")
             return
-        if not host and (not self.claude or not os.path.exists(self.claude)):
+        if ai == "claude" and not host and (not self.claude or not os.path.exists(self.claude)):
             self.claude = find_claude()  # po aktualizaci VS Code / aplikace Claude se cesta (číslo verze) mění
-        if not host and not self.claude:
+        if ai == "claude" and not host and not self.claude:
             self.reply(t, f"❌ {t['agent']}: na tomto počítači nebyl nalezen Claude Code – úkol nelze spustit.")
             log("Claude Code nenalezen – nastavte claude_path v config.json")
             return
@@ -822,6 +894,10 @@ class Watcher:
         # a paměť (kontext); jinak prázdná složka ve state/.
         work = os.path.expanduser(config().get("agent_cwd") or "") or os.path.join(STATE, "work")
         os.makedirs(work, exist_ok=True)
+        prompt = task_prompt(t, ctx)
+        if ai == "codex":  # Codex nemá --append-system-prompt – pravidla jdou na začátek zadání
+            cmd = codex_cmd(self.codex, level, servers, work)
+            prompt = rules + "\n\n" + prompt
         stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
         logpath = os.path.join(STATE, f"task-{stamp}.log")
         lf = open(logpath, "w", encoding="utf-8")
@@ -845,10 +921,10 @@ class Watcher:
                       f"echo $! > \"{remote_pid}\"\nwait $!\nrc=$?\nrm -f \"{remote_pid}\"\nexit $rc")
             cmd = [ssh_exe(), *SSH_OPTS, *ssh_target(host), remote_sh(script)]
             lf.write(f"# Claude Code: na serveru {host} (SSH)\n")
-        lf.write(f"# oprávnění: {dict(ACCESS)[level]}\n\n")
+        lf.write(f"# agent: {dict(AGENTS_AI)[ai]}\n# oprávnění: {dict(ACCESS)[level]}\n\n")
         lf.flush()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=lf, stderr=subprocess.STDOUT, **kw)
-        proc.stdin.write(task_prompt(t, ctx).encode("utf-8"))
+        proc.stdin.write(prompt.encode("utf-8"))
         proc.stdin.close()
         self.running = {"proc": proc, "task": t, "started": time.time(), "log": logpath, "lf": lf, "reason": "",
                         "host": host, "remote_pid": remote_pid}
@@ -883,7 +959,7 @@ class Watcher:
         except Exception:
             left = []
         if left:  # agent neodpověděl ✅/❓/❌
-            why = r["reason"] or f"Claude Code skončil s kódem {r['proc'].returncode}"
+            why = r["reason"] or f"{dict(AGENTS_AI)[agent_ai()].split(' (')[0]} skončil s kódem {r['proc'].returncode}"
             try:
                 kept = "v logu ClaudeLog" if t.get("app") == "excel" else "jako sledované změny"
                 self.reply(t, f"❌ {t['agent']}: úkol se nepodařilo dokončit ({why}). Rozpracované změny zůstaly "
@@ -946,6 +1022,33 @@ COLORS = {"watching": (46, 158, 68), "working": (243, 156, 18), "paused": (154, 
 _ICONS: dict = {}
 
 
+RAINBOW = [(0.0, (255, 94, 58)), (0.3, (255, 184, 0)), (0.55, (52, 199, 89)), (0.78, (0, 160, 233)),
+           (1.0, (124, 77, 255))]
+
+
+def _rainbow(s: int):
+    """Úhlopříčný přechod oranžová → žlutá → zelená → modrá → fialová."""
+    from PIL import Image
+    img = Image.new("RGB", (s, s))
+    px = img.load()
+    for y in range(s):
+        for x in range(s):
+            t = (x + y) / (2 * (s - 1))
+            for (t0, c0), (t1, c1) in zip(RAINBOW, RAINBOW[1:]):
+                if t <= t1:
+                    f = (t - t0) / (t1 - t0) if t1 > t0 else 0
+                    px[x, y] = tuple(int(a + (b - a) * f) for a, b in zip(c0, c1))
+                    break
+    return img
+
+
+def _rounded_mask(s: int):
+    from PIL import Image, ImageDraw
+    m = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(m).rounded_rectangle((2, 2, s - 3, s - 3), radius=14, fill=255)
+    return m
+
+
 def make_icon(level: str):
     from PIL import Image, ImageDraw, ImageFont
     if level in _ICONS:
@@ -953,7 +1056,7 @@ def make_icon(level: str):
     s = 64
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((2, 2, s - 3, s - 3), radius=12, fill=(43, 87, 154))
+    img.paste(_rainbow(s), (0, 0), _rounded_mask(s))  # duhový přechod (odlišení od modrých ikon jiných aplikací)
     try:
         font = ImageFont.truetype("arialbd.ttf" if IS_WIN else "/System/Library/Fonts/Helvetica.ttc", 40)
     except Exception:
@@ -1156,6 +1259,20 @@ def main():
 
     claude_menu = Menu(lambda: tuple(host_items()))
 
+    # AI agent: Claude Code / OpenAI Codex (úkoly z komentářů i jméno agenta ClaudeXY / CodexXY)
+    def set_ai(ai: str):
+        def handler(icon, item):
+            save_config(agent=ai)
+            w.agent = ""
+            log(f"AI agent: {dict(AGENTS_AI)[ai]} – úkoly z komentářů spouští "
+                + ("Codex" if ai == "codex" else "Claude Code") + ", jméno agenta " + ("Codex…" if ai == "codex" else "Claude…"))
+            w.docs_checked = 0
+            w.kick.set()
+        return handler
+
+    ai_menu = Menu(*[Item(label + ("" if a == "claude" or w.codex else " – nenainstalován"), set_ai(a),
+                          checked=(lambda a: lambda i: agent_ai() == a)(a), radio=True) for a, label in AGENTS_AI])
+
     # Aplikace: které aplikace ikona hlídá (Word, na Windows i Excel)
     def toggle_app(app: str):
         def handler(icon, item):
@@ -1215,10 +1332,12 @@ def main():
         Item("Režim: hlídat komentáře a odpovídat", set_mode(True),
              checked=lambda i: w.watching, radio=True),
         Item(lambda i: "Aplikace: " + " + ".join(n for a, n, _ in APPS if app_on(a)), apps_menu),
-        Item(lambda i: "Model agenta: " + dict(MODELS).get(config().get("model") or "", config().get("model")).split(" –")[0],
-             model_menu),
+        Item(lambda i: "AI agent: " + dict(AGENTS_AI)[agent_ai()].split(" (")[0], ai_menu),
+        Item(lambda i: "Model agenta (Claude): " + dict(MODELS).get(config().get("model") or "",
+                                                                  config().get("model")).split(" –")[0],
+             model_menu, visible=lambda i: agent_ai() == "claude"),
         Item(lambda i: "Oprávnění agenta: " + dict(ACCESS)[access_level()].split(" –")[0].split(" (")[0], access_menu),
-        Item(claude_label, claude_menu),
+        Item(claude_label, claude_menu, visible=lambda i: agent_ai() == "claude"),
         Menu.SEPARATOR,
         Item("Pozastavit všechny úpravy", toggle_pause, checked=lambda i: w.paused()),
         Item("Zastavit právě běžící úkol", stop_task, enabled=lambda i: w.running is not None),

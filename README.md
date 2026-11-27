@@ -6,6 +6,8 @@ ikona Office-Live ho převezme, agent ho provede a odpoví do vlákna komentář
 
 **Excel (Windows):** totéž pro sešity otevřené v Excelu (čtení, zápis hodnot a vzorců, úkoly v komentářích); Excel nemá sledované změny, proto každou úpravu agenta zapíše do listu `ClaudeLog` a umí ji vrátit. Jedna ikona **Office-Live** hlídá Word i Excel (dřív word-live – nastavení se při instalaci převezme).
 
+**OpenAI Codex:** kdo nemá Claude Code, může místo něj používat Codex (ChatGPT) – instalátor ho zaregistruje a v menu ikony se volí *AI agent: Claude Code / Codex* (agent pak vystupuje jako `CodexXY`).
+
 ## ⬇️ Stáhnout (nejnovější verze)
 
 | | Balíček | Instalace | Stav |
@@ -13,7 +15,7 @@ ikona Office-Live ho převezme, agent ho provede a odpoví do vlákna komentář
 | **Windows 10/11** | [**office-live-windows.zip**](https://github.com/martinsirovy/office-live/releases/latest/download/office-live-windows.zip) | rozbalit → dvakrát kliknout na `install.cmd` | ověřeno |
 | **macOS** | [**office-live-macos.zip**](https://github.com/martinsirovy/office-live/releases/latest/download/office-live-macos.zip) | rozbalit → v Terminálu `bash install.sh` | beta, ověřeno na Macu |
 
-Potřebujete desktopový Word, [Claude Code](https://claude.com/claude-code) a Python 3.10+ (na Windows ho
+Potřebujete desktopový Word, [Claude Code](https://claude.com/claude-code) **nebo OpenAI Codex** a Python 3.10+ (na Windows ho
 instalátor v případě potřeby nabídne sám). Aktualizace = stáhnout a nainstalovat znovu, nastavení zůstane.
 Všechny verze a seznam změn: [Releases](https://github.com/martinsirovy/office-live/releases).
 
@@ -36,7 +38,7 @@ Podrobný návod (instalace, použití, úkoly v komentářích, ikona Office-Li
 | `build.py` | sestaví balíčky `dist/office-live-windows.zip` a `dist/office-live-macos.zip` (= soubory platformy + common + návod) |
 
 ## English
-Office-Live lets Claude Code edit documents that are open in Microsoft Word (and, on Windows, workbooks in Excel), live, as tracked changes signed
+Office-Live lets Claude Code (or OpenAI Codex) edit documents that are open in Microsoft Word (and, on Windows, workbooks in Excel), live, as tracked changes signed
 `Claude<initials>`. Assign tasks via Word comments (`@Claude …`) – the Office-Live tray icon picks them up (in Word and Excel), runs
 Claude Code in the background and replies in the comment thread. Windows (COM) and macOS (AppleScript); Claude Code
 may also run on a remote server over SSH. Download the zip for your system above and watch the

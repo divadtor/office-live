@@ -24,7 +24,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta
@@ -71,6 +71,18 @@ def _initials(name: str) -> str:
         return ""
     ini = words[0][0] + (words[-1][0] if len(words) > 1 else "")
     return ini.upper()
+
+
+AGENT_PREFIXES = ("Claude", "Codex")
+
+
+def _prefix() -> str:
+    """Předpona jména agenta podle AI, se kterým uživatel pracuje (config.json → "agent": "claude" / "codex")."""
+    return "Codex" if (_config().get("agent") or "").lower() == "codex" else "Claude"
+
+
+def _is_agent_name(name) -> bool:
+    return str(name or "").lower().startswith(tuple(p.lower() for p in AGENT_PREFIXES))
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -201,7 +213,7 @@ def _lease_expire(app, force: bool = False):
     if not lease or (not force and time.time() < lease.get("until", 0)):
         return
     try:
-        if str(app.UserName or "").lower().startswith("claude"):
+        if _is_agent_name(app.UserName):
             return  # právě probíhá úprava jiného procesu
         with _lease_lock():
             lease = _read_json(path)  # mezitím mohla začít nová série úprav
@@ -227,7 +239,7 @@ def _human_identity(app) -> dict:
         except Exception:
             local = None
     path = _state_path("human.json")
-    if not str(user or "").lower().startswith("claude"):
+    if not _is_agent_name(user):
         data = {"user": user, "init": init, "local": local}
         try:
             with open(path, encoding="utf-8") as f:
@@ -284,7 +296,7 @@ MARK_START, MARK_DONE, MARK_FAIL, MARK_WAIT, MARK_ASK = "⏳", "✅", "❌", "�
 def _mentions(text: str, agent: str, by_owner: bool) -> bool:
     if re.search(rf"@{re.escape(agent)}(?![A-Za-z0-9])", text or "", re.I):
         return True
-    return by_owner and bool(re.search(r"@Claude(?![A-Za-z0-9])", text or "", re.I))
+    return by_owner and bool(re.search(r"@(Claude|Codex)(?![A-Za-z0-9])", text or "", re.I))
 
 
 def _task_state(msgs: list[dict], agent: str, owner: str):
@@ -307,7 +319,7 @@ def _task_state(msgs: list[dict], agent: str, owner: str):
             elif t.startswith(MARK_WAIT):
                 state = "waiting_approval"
             continue
-        if re.search(r"@Claude[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
+        if re.search(r"@(Claude|Codex)[A-Za-z0-9]+", t) and not _mentions(t, agent, False):
             continue  # zpráva výslovně pro jiného agenta
         by_owner = _is_owner(m["author"], owner)
         follow_up = engaged and (by_owner or m["author"] in requesters)
@@ -374,7 +386,7 @@ def _agent(app, d, register: bool = True, scan: bool = True) -> str:
             ini = _initials(owner) or re.sub(r"[^A-Za-z]", "", _ascii(app.UserInitials or "")).upper()
         except Exception:
             ini = _initials(owner)
-        base = "Claude" + (ini or "X")
+        base = _prefix() + (ini or "X")
         # obsazené: jména jiných lidí v registru + jména Claude… v revizích/komentářích bez záznamu v registru
         taken = set(reg) | ({a for a in _doc_authors(d) if a.startswith(base)} if scan else set())
         name, n = base, 1
@@ -649,7 +661,8 @@ def _edit(app, d, label: str, track: bool, comment: bool = False):
     human = _human_identity(app)  # skutečné jméno člověka (i když právě upravuje jiný proces)
     old_user, old_init = human["user"], human["init"]
     agent = _agent(app, d)
-    agent_init = "C" + agent[len("Claude"):] if agent.startswith("Claude") else agent[:4]
+    pre = next((p for p in AGENT_PREFIXES if agent.startswith(p)), "")
+    agent_init = (pre[:1] + agent[len(pre):]) if pre else agent[:4]
     old_track = bool(d.TrackRevisions)
     change_track = old_track != bool(track)
     undo = None
