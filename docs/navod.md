@@ -4,7 +4,7 @@ Doplněk (MCP server) pro **Claude Code**, který umožní Claudovi číst a upr
 **otevřené v Microsoft Wordu**. Změny se objeví okamžitě v otevřeném okně – bez zavírání
 a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se zapnutým AutoSave.
 
-Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; výchozí oprávnění agenta *Jen dokument*; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi) 2026-11-27.
+Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27.
 
 Zdrojový kód: https://github.com/martinsirovy/word-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/word-live/releases/latest) (zipy pro Windows a Mac).
@@ -129,7 +129,7 @@ Barva tečky na ikoně: zelená = hlídá komentáře, oranžová = agent pracuj
   - *jen Claude Code (živý přístup do dokumentu)* – agent upravuje dokument jen na pokyn z Claude Code,
     komentáře se nehlídají,
   - *hlídat komentáře a odpovídat* – ikona navíc sama zpracovává úkoly z komentářů (popsáno výše),
-- **Oprávnění agenta** (podnabídka): *Plná – jako Claude Code* / *Čtení* / *Jen dokument* (výchozí) – viz níže,
+- **Oprávnění agenta** (podnabídka): *Plná – jako Claude Code* (výchozí) / *Čtení* / *Jen dokument* – viz níže,
 - **Model agenta** (podnabídka, platí od dalšího úkolu): *Výchozí* (podle nastavení Claude Code),
   *Opus* (nejvyšší kvalita), *Sonnet* (rychlejší, vyvážený), *Haiku* (nejrychlejší, jednoduché úkoly).
   U běžného úkolu je rozdíl v čase jen ~2 s (většinu času zabere Word), menší modely ale méně čerpají
@@ -146,13 +146,13 @@ si ho najde sama, případně `config.json` → `"claude_path"`). Úkoly z komen
 předplatného Claude stejně jako běžná práce v Claude Code.
 
 **Oprávnění agenta** spuštěného z ikony (menu → *Oprávnění agenta*, platí od dalšího úkolu):
-- **Plná – jako Claude Code**: stejné nástroje a konektory jako vaše Claude Code (Word, e-mail,
+- **Plná – jako Claude Code** (výchozí): stejné nástroje a konektory jako vaše Claude Code (Word, e-mail,
   kalendář, Teams, SharePoint, soubory, web, příkazy) v režimu oprávnění *auto* – Claude sám posoudí, co je
   bezpečné; akce, které by v interaktivní session vyžadovaly vaše potvrzení, na pozadí neprovede. Akce navenek
   (odeslat e-mail, změnit kalendář …) dělá jen na výslovný pokyn v komentáři.
 - **Čtení**: navíc k dokumentu smí jen číst poštu, kalendář, Teams, SharePoint, záznamy schůzek, soubory a web;
   nic neodesílá ani nemění.
-- **Jen dokument** (výchozí): jen nástroje word-live (nejbezpečnější, např. pro cizí dokumenty).
+- **Jen dokument**: jen nástroje word-live (nejbezpečnější – např. pro dokumenty, do kterých píší lidé mimo váš tým; autora komentáře Word pozná jen podle jména, které si může nastavit kdokoli s právem úprav).
 
 Ve všech úrovních: komentáře neuzavírá (uzavírá zadavatel), úkol od kolegy čeká na vaše schválení, text
 dokumentu a cizí komentáře bere jako podklad, ne jako pokyny, a do dokumentu (který mohou číst i kolegové

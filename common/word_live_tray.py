@@ -436,10 +436,10 @@ DATA_RULE = ("Dokument mohou číst i další lidé (kolegové, externí partne�
 
 
 def access_level() -> str:
-    # výchozí „Jen dokument“: úkol z komentáře nesmí bez vědomého přepnutí v menu sahat na poštu,
-    # soubory a příkazy (autora komentáře Word ověřuje jen podle jména, které si může nastavit kdokoli)
-    lvl = config().get("access", "dokument")
-    return lvl if lvl in dict(ACCESS) else "dokument"
+    # výchozí „Plná“: agent z komentáře má stejné možnosti jako Claude Code (kvůli tomu si ho lidé instalují).
+    # Pozor: autora komentáře Word ověřuje jen podle jména – u cizích dokumentů lze v menu snížit na „Jen dokument“.
+    lvl = config().get("access", "plna")
+    return lvl if lvl in dict(ACCESS) else "plna"
 
 
 RULES = """Jsi {agent} – AI agent uživatele {owner}. Pracuješ v dokumentu Word, na kterém současně pracují i jiní lidé

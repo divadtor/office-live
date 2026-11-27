@@ -23,8 +23,8 @@
 - **Ikona Word-Live** (oznamovací oblast / lišta nabídek) má dva režimy: *jen Claude Code* (živý přístup
   do dokumentu, komentáře se nehlídají) a *hlídat komentáře a odpovídat* (úkoly z komentářů zpracuje
   automaticky). Když tě uživatel v session požádá „zpracuj komentáře“, postupuj podle `word_list_tasks`.
-  Agent spuštěný ikonou má oprávnění podle menu *Oprávnění agenta* (výchozí *Jen dokument*;
-  dále *Čtení* a *Plná – jako Claude Code*: e-mail, kalendář, soubory, web … v režimu auto).
+  Agent spuštěný ikonou má oprávnění podle menu *Oprávnění agenta* (výchozí *Plná – jako Claude Code*:
+  e-mail, kalendář, soubory, web … v režimu auto; dále *Čtení* a *Jen dokument*).
 - Když server hlásí „Word-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
 - Před úpravou si načti osnovu / odstavce (indexy se po vložení či smazání posouvají).
 - Na macOS je odpověď na komentář nový komentář „↳ …“ a vyřešení udělá uživatel.
