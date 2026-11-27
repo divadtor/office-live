@@ -1,5 +1,5 @@
 ﻿<#
-  word-live – instalace MCP serveru pro Claude Code (živé úpravy dokumentů ve Wordu)
+  Office-Live – instalace MCP serverů word-live a excel-live pro Claude Code (živé úpravy ve Wordu a Excelu)
 
   Použití:  pravým tlačítkem na install.cmd → Spustit, nebo v PowerShellu:
             powershell -ExecutionPolicy Bypass -File .\install.ps1 [-AddClaudeMd] [-Python C:\cesta\python.exe] [-UserName "Jméno Příjmení"]
@@ -8,15 +8,16 @@
     1. najde Python 3.10+ (nebo použije -Python); když chybí, nabídne instalaci Pythonu 3.13 pro všechny
        uživatele do C:\Program Files\Python313 (winget; bez dotazu s -InstallPython),
     2. nainstaluje balíčky mcp 2.x a pywin32 (pro aktuálního uživatele),
-    3. zkopíruje server do %USERPROFILE%\.claude\tools\word-live\,
+    3. zkopíruje servery do %USERPROFILE%\.claude\tools\office-live\ (z dřívější word-live převezme nastavení),
     4. zaregistruje server v %USERPROFILE%\.claude.json (uživatelská úroveň, všechny projekty;
        předtím vytvoří zálohu .claude.json.bak-wordlive-<datum>),
     5. ověří, že server naběhne, a vypíše jeho nástroje,
     6. vypíše jméno agenta ve Wordu: Claude + iniciály uživatele (např. ClaudeMS); iniciály bere
        ze jména uživatele ve Wordu, jiné jméno lze zadat -UserName "Jméno Příjmení" (uloží se do config.json),
     7. s -AddClaudeMd doplní / aktualizuje pokyn v %USERPROFILE%\.claude\CLAUDE.md,
-    8. nainstaluje ikonu Word-Live (nabídka Start + spouštění po přihlášení; vypnout -NoAutostart) a spustí ji:
-       ikona ukazuje, že word-live pracuje, umí ho pozastavit / ukončit a hlídá úkoly v komentářích (@ClaudeXY).
+    8. nainstaluje ikonu Office-Live (nabídka Start + spouštění po přihlášení; vypnout -NoAutostart) a spustí ji:
+       ikona ukazuje, že agent pracuje, umí úpravy pozastavit / ukončit a hlídá úkoly v komentářích (@ClaudeXY)
+       ve Wordu i v Excelu (menu Aplikace).
   Instalaci lze spustit opakovaně (aktualizace na novou verzi).
   Diakritika v cestách (např. C:\Users\Dvořák) nevadí – od 1.7.0 si Python a PowerShell předávají text v UTF-8.
 #>
@@ -25,7 +26,7 @@ param(
     [switch]$InstallPython,                  # chybí-li Python, nainstalovat ho bez dotazu do Program Files
     [switch]$AddClaudeMd,
     [string]$UserName = "",                  # jméno pro iniciály agenta (jinak jméno uživatele ve Wordu)
-    [switch]$NoAutostart,                    # ikonu Word-Live nespouštět po přihlášení
+    [switch]$NoAutostart,                    # ikonu Office-Live nespouštět po přihlášení
     [string]$TargetHome = $env:USERPROFILE   # jen pro testování
 )
 $ErrorActionPreference = "Stop"
@@ -50,7 +51,7 @@ function Ok($t)   { Write-Host "   OK  $t" -ForegroundColor Green }
 function Warn($t) { Write-Host "   !   $t" -ForegroundColor Yellow }
 
 Step "Kontrola prostředí"
-if ($env:OS -ne "Windows_NT") { throw "word-live funguje jen ve Windows (ovládá Word přes COM)." }
+if ($env:OS -ne "Windows_NT") { throw "Office-Live pro Windows funguje jen ve Windows (ovládá Word a Excel přes COM)." }
 $wordKey = Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Word.Application\CurVer" -ErrorAction SilentlyContinue
 if ($wordKey) { Ok "Microsoft Word nalezen ($($wordKey.'(default)'))" } else { Warn "Microsoft Word nebyl v registru nalezen – server poběží, ale bez Wordu nebude co upravovat." }
 
@@ -121,16 +122,21 @@ if ($LASTEXITCODE -ne 0) { throw "Instalace balíčků selhala (pip)." }
 if ($LASTEXITCODE -ne 0) { throw "Balíčky se nepodařilo načíst." }
 Ok "nainstalováno"
 
-Step "Kopírování serveru a ikony Word-Live"
-$dest = Join-Path $TargetHome ".claude\tools\word-live"
+Step "Kopírování serverů a ikony Office-Live"
+$dest = Join-Path $TargetHome ".claude\tools\office-live"
+$old = Join-Path $TargetHome ".claude\tools\word-live"   # dřívější instalace (word-live ≤ 1.8)
 New-Item -ItemType Directory -Force $dest | Out-Null
 # běžící ikonu (starou verzi) ukončit, po instalaci se spustí znovu
 if ($realHome) {
     Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match 'word_live_tray\.py' } |
+        Where-Object { $_.CommandLine -match '(word|office)_live_tray\.py' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
-foreach ($f in @("server.py", "excel_server.py", "word_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py")) {
+if ((Test-Path (Join-Path $old "config.json")) -and -not (Test-Path (Join-Path $dest "config.json"))) {
+    Copy-Item (Join-Path $old "config.json") (Join-Path $dest "config.json")   # nastavení ikony a jméno agenta
+    Ok "nastavení převzato z $old"
+}
+foreach ($f in @("server.py", "excel_server.py", "office_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py")) {
     Copy-Item (Src $f) (Join-Path $dest $f) -Force
 }
 Ok $dest
@@ -179,28 +185,37 @@ if ($AddClaudeMd) {
     & $py (Src "register.py") md $md (Src "claude-md-snippet.md")
 }
 
-Step "Ikona Word-Live (hlídání úkolů v komentářích)"
+Step "Ikona Office-Live (hlídání úkolů v komentářích)"
 $pyw = Join-Path (Split-Path $py) "pythonw.exe"
 if (-not (Test-Path $pyw)) { $pyw = $py }
-$tray = Join-Path $dest "word_live_tray.py"
+$tray = Join-Path $dest "office_live_tray.py"
 $shell = New-Object -ComObject WScript.Shell
 $links = @()
 if ($realHome) {
-    $links += Join-Path ([Environment]::GetFolderPath("Programs")) "Word-Live.lnk"
-    if (-not $NoAutostart) { $links += Join-Path ([Environment]::GetFolderPath("Startup")) "Word-Live.lnk" }
+    foreach ($f in @("Programs", "Startup")) {   # zástupci dřívější ikony Word-Live
+        $l = Join-Path ([Environment]::GetFolderPath($f)) "Word-Live.lnk"
+        if (Test-Path $l) { Remove-Item $l -Force }
+    }
+    $links += Join-Path ([Environment]::GetFolderPath("Programs")) "Office-Live.lnk"
+    if (-not $NoAutostart) { $links += Join-Path ([Environment]::GetFolderPath("Startup")) "Office-Live.lnk" }
 }
 foreach ($l in $links) {
     $sc = $shell.CreateShortcut($l)
     $sc.TargetPath = $pyw; $sc.Arguments = "`"$tray`""; $sc.WorkingDirectory = $dest
-    $sc.Description = "Word-Live – hlídání úkolů v komentářích Wordu"
+    $sc.Description = "Office-Live – hlídání úkolů v komentářích Wordu a Excelu"
     $sc.Save()
 }
-Ok ("nabídka Start → Word-Live" + $(if ($NoAutostart) { "" } else { "; spouští se po přihlášení (vypnout v menu ikony)" }))
-$claude = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); import word_live_tray as T; print(T.find_claude() or '')" $dest
+Ok ("nabídka Start → Office-Live" + $(if ($NoAutostart) { "" } else { "; spouští se po přihlášení (vypnout v menu ikony)" }))
+$claude = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); import office_live_tray as T; print(T.find_claude() or '')" $dest
 if ($claude) { Ok "Claude Code pro úkoly z komentářů: $claude" }
 else { Warn "Claude Code nebyl nalezen – úkoly z komentářů nepůjde spouštět. Nainstalujte aplikaci Claude (Code) nebo Claude Code CLI." }
 if ($realHome) { Start-Process -FilePath $pyw -ArgumentList "`"$tray`"" -WorkingDirectory $dest; Ok "ikona spuštěna (oznamovací oblast vpravo dole)" }
 
+if ($realHome -and (Test-Path $old)) {   # dřívější word-live: nastavení převzato, složka už není potřeba
+    try { Remove-Item -Recurse -Force $old; Ok "dřívější instalace $old odstraněna" }
+    catch { Warn "dřívější složku $old se nepodařilo smazat (běží z ní ještě Claude Code?) – smažte ji později ručně" }
+}
+
 Write-Host "`nHotovo. Spusťte NOVOU session Claude Code (desktop app nebo 'claude' v terminálu) –" -ForegroundColor Green
-Write-Host "server word-live se načte při startu session. Vyzkoušejte: 'jaké dokumenty mám otevřené ve Wordu?'" -ForegroundColor Green
-Write-Host "Úkoly můžete zadávat i komentářem ve Wordu: '@Claude$ini zkrať tento odstavec' – ikona Word-Live ho zpracuje sama." -ForegroundColor Green
+Write-Host "servery word-live a excel-live se načtou při startu session. Vyzkoušejte: 'jaké dokumenty mám otevřené ve Wordu?'" -ForegroundColor Green
+Write-Host "Úkoly můžete zadávat i komentářem ve Wordu: '@Claude$ini zkrať tento odstavec' – ikona Office-Live ho zpracuje sama (ve Wordu i v Excelu)." -ForegroundColor Green

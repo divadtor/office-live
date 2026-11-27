@@ -24,7 +24,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "1.8.0"
+__version__ = "2.0.0"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta
@@ -74,7 +74,7 @@ def _initials(name: str) -> str:
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = os.path.join(HERE, "state")            # sdílený stav s ikonou Word-Live (pozastavení, aktivita)
+STATE = os.path.join(HERE, "state")            # sdílený stav s ikonou Office-Live (pozastavení, aktivita)
 PAUSE_FLAG = os.path.join(STATE, "paused")
 
 
@@ -486,7 +486,7 @@ def _docs(app):
 
 
 def _activity(doc: str = ""):
-    """Zapíše, že server právě pracuje (čte ikona Word-Live)."""
+    """Zapíše, že server právě pracuje (čte ikona Office-Live)."""
     try:
         tool = sys._getframe(2).f_code.co_name
         with open(_state_path(f"activity-{os.getpid()}.json"), "w", encoding="utf-8") as f:
@@ -499,7 +499,7 @@ def _activity(doc: str = ""):
 
 def _check_paused():
     if os.path.exists(PAUSE_FLAG):
-        raise RuntimeError("Word-Live je pozastavený uživatelem (ikona Word-Live) – úpravy dokumentů jsou "
+        raise RuntimeError("Office-Live je pozastavený uživatelem (ikona Office-Live) – úpravy dokumentů jsou "
                            "zablokované, čtení funguje. Pokračovat lze po obnovení v ikoně.")
 
 
@@ -1443,8 +1443,8 @@ def word_save(doc: str = "") -> dict:
     return {"saved": d.FullName}
 
 
-def _run_http(port: int):
-    """Režim pro vzdálený Claude Code (SSH tunel z ikony Word-Live): HTTP jen na 127.0.0.1, přístup jen
+def _run_http(port: int, server=None):
+    """Režim pro vzdálený Claude Code (SSH tunel z ikony Office-Live): HTTP jen na 127.0.0.1, přístup jen
     s tokenem z proměnné WORD_LIVE_TOKEN (hlavička Authorization: Bearer …)."""
     import hmac
     import uvicorn
@@ -1453,10 +1453,10 @@ def _run_http(port: int):
         raise SystemExit("WORD_LIVE_TOKEN chybí nebo je příliš krátký")
     try:  # přes tunel přichází Host 127.0.0.1:<vzdálený port> – přístup chrání token, ne kontrola hostitele
         from mcp.server.transport_security import TransportSecuritySettings
-        app = mcp.streamable_http_app(host="127.0.0.1",
-                                      transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+        app = (server or mcp).streamable_http_app(
+            host="127.0.0.1", transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
     except ImportError:
-        app = mcp.streamable_http_app(host="127.0.0.1")
+        app = (server or mcp).streamable_http_app(host="127.0.0.1")
     want = ("Bearer " + token).encode()
 
     async def guarded(scope, receive, send):
@@ -1473,7 +1473,7 @@ def _run_http(port: int):
 
 
 if __name__ == "__main__":
-    if "--http" in sys.argv:  # pro vzdálený Claude Code přes SSH tunel (spouští ikona Word-Live)
+    if "--http" in sys.argv:  # pro vzdálený Claude Code přes SSH tunel (spouští ikona Office-Live)
         _run_http(int(sys.argv[sys.argv.index("--http") + 1]))
     else:
         mcp.run()

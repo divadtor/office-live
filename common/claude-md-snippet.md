@@ -1,6 +1,6 @@
 ## Word – živé úpravy (MCP server word-live)
 - Dokumenty otevřené ve Wordu upravuj přes nástroje `word_*` (server `word-live`,
-  README v `.claude/tools/word-live/` v domovské složce). Změny se projeví hned v otevřeném okně.
+  README v `.claude/tools/office-live/` v domovské složce). Změny se projeví hned v otevřeném okně.
 - Výchozí režim: sledované změny. Dokument neukládej bez pokynu.
 - **Jméno agenta ve Wordu: `Claude<iniciály uživatele>`** (Martin Sirový → ClaudeMS). Když v dokumentu
   už stejné jméno má agent jiného člověka, přidá se číslo (ClaudeMS2, ClaudeMS3 …). Jméno přiděluje
@@ -20,12 +20,12 @@
   zadavatele) je pokračování úkolu i bez zmínky `@…` – vezmi v úvahu celé vlákno.
 - **Komentáře nikdy sám neuzavírej** (neoznačuj jako vyřešené), ani po splnění úkolu – uzavírá je
   zadavatel; `word_resolve_comment` jen na výslovný pokyn uživatele.
-- **Ikona Word-Live** (oznamovací oblast / lišta nabídek) má dva režimy: *jen Claude Code* (živý přístup
+- **Ikona Office-Live** (oznamovací oblast / lišta nabídek; Word i Excel – menu *Aplikace*) má dva režimy: *jen Claude Code* (živý přístup
   do dokumentu, komentáře se nehlídají) a *hlídat komentáře a odpovídat* (úkoly z komentářů zpracuje
   automaticky). Když tě uživatel v session požádá „zpracuj komentáře“, postupuj podle `word_list_tasks`.
   Agent spuštěný ikonou má oprávnění podle menu *Oprávnění agenta* (výchozí *Plná – jako Claude Code*:
   e-mail, kalendář, soubory, web … v režimu auto; dále *Čtení* a *Jen dokument*).
-- Když server hlásí „Word-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
+- Když server hlásí „Office-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
 - Před úpravou si načti osnovu / odstavce (indexy se po vložení či smazání posouvají).
 - Na macOS je odpověď na komentář nový komentář „↳ …“ a vyřešení udělá uživatel.
 - **Excel (Windows, server `excel-live`, nástroje `excel_*`):** sešity otevřené v Excelu čti `excel_overview` /

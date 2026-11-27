@@ -3,7 +3,7 @@
 Úplný test word-live na macOS. Vytvoří ve Wordu nový zkušební dokument, vyzkouší všechny nástroje
 přes MCP a dokument zase zavře BEZ uložení. Vaše otevřené dokumenty nemění.
 
-Spuštění:  ~/.claude/tools/word-live/venv/bin/python ~/.claude/tools/word-live/selftest_mac.py
+Spuštění:  ~/.claude/tools/office-live/venv/bin/python ~/.claude/tools/office-live/selftest_mac.py
 Výstup (tabulku PASS/FAIL) pošlete autorovi nástroje.
 """
 import asyncio, json, os, platform, subprocess, sys, time

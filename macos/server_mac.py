@@ -30,7 +30,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "1.8.0"
+__version__ = "2.0.0"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
@@ -164,7 +164,7 @@ def _guarded(code: str, track: bool = True, tail: str = "") -> str:
 
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = os.path.join(HERE, "state")            # sdílený stav s ikonou Word-Live (pozastavení, aktivita)
+STATE = os.path.join(HERE, "state")            # sdílený stav s ikonou Office-Live (pozastavení, aktivita)
 PAUSE_FLAG = os.path.join(STATE, "paused")
 
 
@@ -192,7 +192,7 @@ def _cleanup():
 
 def _check_paused():
     if os.path.exists(PAUSE_FLAG):
-        raise RuntimeError("Word-Live je pozastavený uživatelem (ikona Word-Live) – úpravy dokumentů jsou "
+        raise RuntimeError("Office-Live je pozastavený uživatelem (ikona Office-Live) – úpravy dokumentů jsou "
                            "zablokované, čtení funguje. Pokračovat lze po obnovení v ikoně.")
 
 
@@ -1217,7 +1217,7 @@ def word_save(doc: str = "") -> dict:
 
 
 def _run_http(port: int):
-    """Režim pro vzdálený Claude Code (SSH tunel z ikony Word-Live): HTTP jen na 127.0.0.1, přístup jen
+    """Režim pro vzdálený Claude Code (SSH tunel z ikony Office-Live): HTTP jen na 127.0.0.1, přístup jen
     s tokenem z proměnné WORD_LIVE_TOKEN (hlavička Authorization: Bearer …)."""
     import hmac
     import uvicorn
@@ -1246,7 +1246,7 @@ def _run_http(port: int):
 
 
 if __name__ == "__main__":
-    if "--http" in sys.argv:  # pro vzdálený Claude Code přes SSH tunel (spouští ikona Word-Live)
+    if "--http" in sys.argv:  # pro vzdálený Claude Code přes SSH tunel (spouští ikona Office-Live)
         _run_http(int(sys.argv[sys.argv.index("--http") + 1]))
     else:
         mcp.run()

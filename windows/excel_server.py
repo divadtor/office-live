@@ -2,7 +2,7 @@
 """
 excel-live – MCP server pro Claude Code, který pracuje se sešity otevřenými v běžícím Microsoft Excelu
 (Windows, COM). Změny se projeví okamžitě v otevřeném okně. Sdílí jádro s word-live (server.py ve stejné
-složce): jméno agenta Claude<iniciály>, pravidla úkolů v komentářích, pozastavení z ikony Word-Live.
+složce): jméno agenta Claude<iniciály>, pravidla úkolů v komentářích, pozastavení z ikony Office-Live.
 
 Excel nemá sledované změny a úpravy přes COM nejdou vrátit přes Ctrl+Z. Proto každou úpravu agenta zapíše do
 listu „ClaudeLog“ (čas, agent, list, oblast, původní a nový obsah) a excel_undo_last ji umí vrátit.
@@ -28,7 +28,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "1.8.0"
+__version__ = "2.0.0"
 LOG_SHEET = "ClaudeLog"
 LOG_HEAD = ["Čas", "Agent", "Akce", "List", "Oblast", "Popis", "Stav", "Data (pro vrácení)"]
 MAX_JSON = 30000          # limit textu v buňce Excelu je 32 767 znaků
@@ -186,7 +186,7 @@ def _agent(app) -> str:
 
 
 def _activity(wb_name: str):
-    """Ikona Word-Live ukáže „Claude Code pracuje: <sešit>“ (sdílený adresář stavu s word-live)."""
+    """Ikona Office-Live ukáže „Claude Code pracuje: <sešit>“ (sdílený adresář stavu s word-live)."""
     try:
         W._write_json(W._state_path(f"activity-{os.getpid()}.json"),
                       {"pid": os.getpid(), "t": time.time(), "tool": "excel", "doc": wb_name,
@@ -197,7 +197,7 @@ def _activity(wb_name: str):
 
 def _check_paused():
     if os.path.exists(W.PAUSE_FLAG):
-        raise RuntimeError("Úpravy jsou pozastavené uživatelem (ikona Word-Live → Pozastavit všechny úpravy) – "
+        raise RuntimeError("Úpravy jsou pozastavené uživatelem (ikona Office-Live → Pozastavit všechny úpravy) – "
                            "čtení funguje, zápis ne. Pokračovat lze po obnovení v ikoně.")
 
 
@@ -707,4 +707,7 @@ def excel_save(workbook: str = "") -> dict:
 
 
 if __name__ == "__main__":
-    mcp.run()
+    if "--http" in sys.argv:  # pro vzdálený Claude Code přes SSH tunel (spouští ikona Office-Live)
+        W._run_http(int(sys.argv[sys.argv.index("--http") + 1]), mcp)
+    else:
+        mcp.run()
