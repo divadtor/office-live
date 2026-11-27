@@ -3,9 +3,11 @@
      office-live-windows.zip  (složka office-live-windows/: windows/* + common/* + README.md = docs/navod.md)
      office-live-macos.zip    (složka office-live-macos/:   macos/*   + common/* + README.md = docs/navod.md)
    Názvy jsou bez čísla verze – odkaz https://github.com/martinsirovy/office-live/releases/latest/download/<zip>
-   tak vždy vede na nejnovější verzi. Použití:  python build.py"""
+   tak vždy vede na nejnovější verzi. Když repozitář leží ve složce tools (hub), zkopíruje balíčky i vedle něj
+   jako office-live-<verze>-windows.zip / -macos.zip. Použití:  python build.py"""
 import os
 import re
+import shutil
 import time
 import zipfile
 
@@ -49,6 +51,11 @@ def main():
                 with open(path, "rb") as f:
                     z.writestr(zi, f.read())
         print(f"{zpath}  ({os.path.getsize(zpath) // 1024} kB, verze {v})")
+        # v hubu (repozitář leží ve složce tools\) dát vedle i balíček s číslem verze – k ručnímu předání
+        if os.path.basename(os.path.dirname(ROOT)).lower() == "tools":
+            hub = os.path.join(os.path.dirname(ROOT), f"office-live-{v}-{platform}.zip")
+            shutil.copyfile(zpath, hub)
+            print(f"{hub}  (kopie do hubu)")
 
 
 if __name__ == "__main__":
