@@ -7,11 +7,20 @@ a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se za
 Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; výchozí oprávnění agenta *Jen dokument*; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27.
 
 Zdrojový kód: git (historie změn včetně oprav pro Mac od Davida Rota).
+Ke stažení: [releases](https://github.com/martinsirovy/word-live/releases/latest) (zipy pro Windows a Mac).
+
+**Návodné video (2 min):** [česky](https://github.com/martinsirovy/word-live/releases/download/v1.7.0/word-live-navod.mp4) ·
+[English](https://github.com/martinsirovy/word-live/releases/download/v1.7.0/word-live-guide-en.mp4)
+
+> **English summary:** word-live lets Claude Code edit documents that are open in Microsoft Word, live, as
+> tracked changes signed `Claude<initials>`. Assign tasks via Word comments (`@Claude …`) – the Word-Live tray icon
+> picks them up, runs Claude Code in the background and replies in the comment thread. Works on Windows (COM) and
+> macOS (AppleScript), also with Claude Code on a remote server over SSH. See the English video above.
 
 | Systém | Stav | Instalace |
 |---|---|---|
 | Windows 10/11 | ověřeno | `install.cmd` |
-| macOS | **beta – zatím neověřeno na Macu** | `bash install.sh` (viz níže) |
+| macOS | beta – ověřeno na Macu (D. Rot, 2026-11-23) | `bash install.sh` (viz níže) |
 
 ## Požadavky
 - Desktopový **Microsoft Word** (Microsoft 365 / Office 2016+, na Macu Word 16+).
