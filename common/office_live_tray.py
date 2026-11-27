@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -504,11 +504,32 @@ def ask_host() -> str:
 # dokument – jen nástroje word-live; cteni – navíc čtení pošty, kalendáře, Teams, SharePointu, schůzek, souborů
 # a webu (nic neodesílá ani nemění); plna – vše jako interaktivní Claude Code (režim oprávnění „auto“: Claude sám
 # posoudí, co je bezpečné; co by v interaktivní session vyžadovalo potvrzení, se na pozadí neprovede).
-ACCESS = [
-    ("dokument", "Jen dokument (nástroje word-live / excel-live)"),
-    ("cteni", "Čtení – + e-mail, kalendář, Teams, SharePoint, soubory, web"),
-    ("plna", "Plná – jako Claude Code (režim auto)"),
+ACCESS = [  # (úroveň, krátký název) – podrobný popis podle agenta v access_label()
+    ("dokument", "Jen dokument"),
+    ("cteni", "Čtení"),
+    ("plna", "Plná"),
 ]
+
+
+def ai_name(ai: str | None = None, pad: str = "") -> str:
+    """Název agenta; pad="2"/"6" = 2. / 6. pád (z Codexu, v Codexu – Claude Code se neskloňuje)."""
+    if (ai or agent_ai()) == "codex":
+        return "Codexu" if pad in ("2", "6") else "Codex"
+    return "Claude Code"
+
+
+def access_label(level: str, ai: str | None = None) -> str:
+    """Popis úrovně oprávnění v menu – podle toho, co daný agent skutečně dostane."""
+    ai = ai or agent_ai()
+    if level == "dokument":
+        return "Jen dokument – agent smí jen do Wordu / Excelu"
+    if level == "cteni":
+        return ("Čtení – navíc smí číst soubory a web, nic jiného nemění" if ai == "codex" else
+                "Čtení – navíc smí číst e-mail, kalendář, Teams, SharePoint, soubory a web")
+    return (f"Plná – stejné možnosti jako v {ai_name(ai, '6')} "
+            + ("(soubory, příkazy, připojené služby …)" if ai == "codex" else "(e-mail, soubory, příkazy …)"))
+
+
 M365 = "mcp__claude_ai_Microsoft_365__"
 MEET = "mcp__claude_ai_Meetings__"
 READ_TOOLS = [M365 + t for t in (
@@ -520,16 +541,24 @@ READ_TOOLS = [M365 + t for t in (
     "Read", "Glob", "Grep", "WebSearch", "ToolSearch"]
 ACCESS_RULE = {
     "dokument": "Máš jen nástroje word_* / excel_* (servery word-live, excel-live) – e-mail, kalendář, soubory ani "
-                "web nejsou k dispozici; "
-                "když je úkol potřebuje, odpověz ❓ a napiš, že je to potřeba udělat z Claude Code nebo zapnout "
-                "vyšší oprávnění v ikoně Office-Live.",
-    "cteni": "Kromě nástrojů word_* smíš ČÍST e-maily, kalendář, Teams, SharePoint a záznamy schůzek uživatele "
-             "(konektor Microsoft 365), místní soubory a web. Nic neodesílej ani neměň mimo tento dokument – "
-             "když úkol vyžaduje odeslat zprávu nebo změnit něco jinde, odpověz ❓ s návrhem.",
-    "plna": "Máš stejné nástroje jako uživatel v Claude Code (Word, Excel, e-mail, kalendář, Teams, SharePoint, soubory, "
-            "web, příkazy). Akce navenek (odeslání e-mailu či zprávy, změna kalendáře, mazání) proveď jen tehdy, "
+                "web nejsou k dispozici; když je úkol potřebuje, odpověz ❓ a napiš, že je to potřeba udělat přímo "
+                "v {ai6} nebo zapnout vyšší oprávnění v ikoně Office-Live.",
+    "cteni": "Kromě nástrojů word_* / excel_* smíš ČÍST e-maily, kalendář, Teams, SharePoint a záznamy schůzek "
+             "uživatele (konektor Microsoft 365), místní soubory a web. Nic neodesílej ani neměň mimo tento "
+             "dokument – když úkol vyžaduje odeslat zprávu nebo změnit něco jinde, odpověz ❓ s návrhem.",
+    "cteni_codex": "Kromě nástrojů word_* / excel_* smíš ČÍST místní soubory a web. Nic neměň mimo tento dokument "
+                   "– když úkol vyžaduje změnit něco jinde, odpověz ❓ s návrhem.",
+    "plna": "Máš stejné nástroje jako uživatel v {ai6} (Word, Excel, soubory, web, příkazy a další připojené "
+            "služby). Akce navenek (odeslání e-mailu či zprávy, změna kalendáře, mazání) proveď jen tehdy, "
             "když je zadavatel v komentáři výslovně požaduje; jinak odpověz ❓ s návrhem.",
 }
+
+
+def access_rule(level: str, ai: str) -> str:
+    key = "cteni_codex" if (level == "cteni" and ai == "codex") else level
+    return ACCESS_RULE[key].format(ai6=ai_name(ai, "6"))
+
+
 DATA_RULE = ("Dokument mohou číst i další lidé (kolegové, externí partneři). Z pošty, kalendáře a souborů do něj "
              "přenášej jen to, co úkol vyžaduje; důvěrné údaje (obchodní tajemství, jiné projekty, osobní údaje) "
              "bez výslovného pokynu nevkládej.")
@@ -716,8 +745,8 @@ class Watcher:
         if not self.watching:
             act = self.other_activity()
             self.level = "working" if act else "idle"
-            self.status = (f"Claude Code pracuje: {os.path.basename(act.get('doc', '')) or 'Word'}" if act
-                           else "režim jen Claude Code – komentáře se nehlídají")
+            self.status = (f"agent pracuje: {os.path.basename(act.get('doc', '')) or 'Word'}" if act
+                           else f"komentáře se nehlídají – agent pracuje na pokyn z {ai_name(pad='2')}")
             return
         tasks, errors = [], {}
         for app, label, _ in APPS:
@@ -792,7 +821,7 @@ class Watcher:
             act = self.other_activity()
             if act:
                 self.level = "working"
-                self.status = f"Claude Code pracuje: {os.path.basename(act.get('doc', '')) or 'Word'}"
+                self.status = f"agent pracuje: {os.path.basename(act.get('doc', '')) or 'Word'}"
             else:
                 self.level = "watching"
                 counts = " + ".join(f"{self.ncounts.get(a, 0)} {'sešit.' if a == 'excel' else 'dok.'}"
@@ -857,7 +886,7 @@ class Watcher:
             log(f"kontext předem se nenačetl: {str(e)[:120]}")
             ctx = {}
         level = access_level()
-        fmt = dict(agent=t["agent"], owner=t["owner"], access_rule=ACCESS_RULE[level],
+        fmt = dict(agent=t["agent"], owner=t["owner"], access_rule=access_rule(level, ai),
                    data_rule="" if level == "dokument" else DATA_RULE)
         if t.get("app") == "excel":
             rules = RULES_EXCEL.format(cell=t["cell"], sheet=t["sheet"], **fmt)
@@ -921,7 +950,7 @@ class Watcher:
                       f"echo $! > \"{remote_pid}\"\nwait $!\nrc=$?\nrm -f \"{remote_pid}\"\nexit $rc")
             cmd = [ssh_exe(), *SSH_OPTS, *ssh_target(host), remote_sh(script)]
             lf.write(f"# Claude Code: na serveru {host} (SSH)\n")
-        lf.write(f"# agent: {dict(AGENTS_AI)[ai]}\n# oprávnění: {dict(ACCESS)[level]}\n\n")
+        lf.write(f"# agent: {dict(AGENTS_AI)[ai]}\n# oprávnění: {access_label(level, ai)}\n\n")
         lf.flush()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=lf, stderr=subprocess.STDOUT, **kw)
         proc.stdin.write(prompt.encode("utf-8"))
@@ -1022,23 +1051,23 @@ COLORS = {"watching": (46, 158, 68), "working": (243, 156, 18), "paused": (154, 
 _ICONS: dict = {}
 
 
-RAINBOW = [(0.0, (255, 94, 58)), (0.3, (255, 184, 0)), (0.55, (52, 199, 89)), (0.78, (0, 160, 233)),
-           (1.0, (124, 77, 255))]
+# barevné body přechodu (x, y v 0–1, RGB) – růžová, modrá, azurová, zelená, žlutá, fialová
+PALETTE = [((0.0, 0.0), (236, 72, 153)), ((0.0, 0.5), (244, 96, 120)), ((1.0, 0.0), (37, 99, 235)),
+           ((0.62, 0.22), (14, 180, 235)), ((0.0, 1.0), (255, 190, 40)), ((0.4, 1.0), (110, 200, 80)),
+           ((1.0, 1.0), (124, 58, 237)), ((0.85, 0.65), (99, 102, 241))]
 
 
 def _rainbow(s: int):
-    """Úhlopříčný přechod oranžová → žlutá → zelená → modrá → fialová."""
+    """Plynulý vícebarevný přechod (vážený podle vzdálenosti od barevných bodů)."""
     from PIL import Image
     img = Image.new("RGB", (s, s))
     px = img.load()
     for y in range(s):
         for x in range(s):
-            t = (x + y) / (2 * (s - 1))
-            for (t0, c0), (t1, c1) in zip(RAINBOW, RAINBOW[1:]):
-                if t <= t1:
-                    f = (t - t0) / (t1 - t0) if t1 > t0 else 0
-                    px[x, y] = tuple(int(a + (b - a) * f) for a, b in zip(c0, c1))
-                    break
+            u, v = x / (s - 1), y / (s - 1)
+            ws = [1.0 / (((u - p[0]) ** 2 + (v - p[1]) ** 2) ** 2.0 + 1e-4) for p, _ in PALETTE]
+            tot = sum(ws)
+            px[x, y] = tuple(int(sum(wi * c[k] for wi, (_, c) in zip(ws, PALETTE)) / tot) for k in range(3))
     return img
 
 
@@ -1176,9 +1205,17 @@ def main():
                 save_config(watch=watch)
             except Exception as e:
                 log(f"config: {e}")
-            log("režim: " + ("hlídat komentáře a odpovídat" if watch else "jen Claude Code (živý přístup)"))
+            log("úkoly z komentářů: " + ("hlídat a plnit" if watch else f"nehlídat (agent jen na pokyn z {ai_name(pad='2')})"))
             w.kick.set()
         return handler
+
+    mode_menu = Menu(
+        Item(lambda i: f"Hlídat komentáře a plnit úkoly (@{w.agent or ('Codex' if agent_ai() == 'codex' else 'Claude')} …)",
+             set_mode(True),
+             checked=lambda i: w.watching, radio=True),
+        Item(lambda i: f"Nehlídat – agent pracuje jen na pokyn z {ai_name(pad='2')}", set_mode(False),
+             checked=lambda i: not w.watching, radio=True),
+    )
 
     def set_model(model: str):
         def handler(icon, item):
@@ -1200,13 +1237,13 @@ def main():
                 save_config(access=level)
             except Exception as e:
                 log(f"config: {e}")
-            log("oprávnění agenta: " + dict(ACCESS)[level] + " – platí od dalšího úkolu")
+            log("oprávnění agenta: " + access_label(level) + " – platí od dalšího úkolu")
         return handler
 
-    access_menu = Menu(*[Item(label, set_access(a), checked=(lambda a: lambda i: access_level() == a)(a), radio=True)
-                         for a, label in ACCESS])
+    access_menu = Menu(*[Item((lambda a: lambda i: access_label(a))(a), set_access(a),
+                              checked=(lambda a: lambda i: access_level() == a)(a), radio=True) for a, _ in ACCESS])
 
-    # Claude Code: tento počítač / server přes SSH
+    # Kde běží Claude Code: tento počítač / server přes SSH
     def use_host(host: str):
         try:
             hosts = [host] + [h for h in config().get("ssh_hosts", []) if h != host] if host else None
@@ -1239,8 +1276,7 @@ def main():
 
     def host_items():
         cur = config().get("ssh_host", "")
-        yield Item("Tento počítač (místní Claude Code)", pick_host(""), checked=lambda i: not config().get("ssh_host"),
-                   radio=True)
+        yield Item("Tento počítač", pick_host(""), checked=lambda i: not config().get("ssh_host"), radio=True)
         for h in ssh_hosts():
             yield Item(f"Server přes SSH: {h}", pick_host(h),
                        checked=(lambda h: lambda i: config().get("ssh_host") == h)(h), radio=True)
@@ -1248,30 +1284,38 @@ def main():
         yield Item("Přidat server SSH…", add_host)
         if cur:
             yield Item(f"Odebrat {cur} ze seznamu", remove_host)
-            yield Item(lambda i: "Tunel: " + (w.remote.msg or w.remote.state)[:80], None, enabled=False)
+            yield Item(lambda i: "Stav tunelu: " + (w.remote.msg or w.remote.state)[:80], None, enabled=False)
 
-    def claude_label(i):
+    def where_label(i):
         h = config().get("ssh_host", "")
         if not h:
-            return "Claude Code: tento počítač"
+            return "Kde běží Claude Code: tento počítač"
         mark = {"up": "✓", "connecting": "…", "error": "⚠"}.get(w.remote.state, "")
-        return f"Claude Code: {h} (SSH) {mark}"
+        return f"Kde běží Claude Code: {h} (SSH) {mark}".rstrip()
 
-    claude_menu = Menu(lambda: tuple(host_items()))
+    where_menu = Menu(lambda: tuple(host_items()))
 
     # AI agent: Claude Code / OpenAI Codex (úkoly z komentářů i jméno agenta ClaudeXY / CodexXY)
     def set_ai(ai: str):
         def handler(icon, item):
             save_config(agent=ai)
             w.agent = ""
-            log(f"AI agent: {dict(AGENTS_AI)[ai]} – úkoly z komentářů spouští "
-                + ("Codex" if ai == "codex" else "Claude Code") + ", jméno agenta " + ("Codex…" if ai == "codex" else "Claude…"))
+            log(f"AI agent: {dict(AGENTS_AI)[ai]} – jméno agenta {'Codex' if ai == 'codex' else 'Claude'}<iniciály>")
             w.docs_checked = 0
             w.kick.set()
         return handler
 
-    ai_menu = Menu(*[Item(label + ("" if a == "claude" or w.codex else " – nenainstalován"), set_ai(a),
-                          checked=(lambda a: lambda i: agent_ai() == a)(a), radio=True) for a, label in AGENTS_AI])
+    def ai_item_label(a, label):
+        def f(i):
+            if a == "codex" and not w.codex:
+                return label + " – není nainstalován"
+            if a == "claude" and not w.claude:
+                return label + " – není nainstalován"
+            return label
+        return f
+
+    ai_menu = Menu(*[Item(ai_item_label(a, label), set_ai(a), checked=(lambda a: lambda i: agent_ai() == a)(a),
+                          radio=True) for a, label in AGENTS_AI])
 
     # Aplikace: které aplikace ikona hlídá (Word, na Windows i Excel)
     def toggle_app(app: str):
@@ -1323,29 +1367,35 @@ def main():
             pass
         icon.stop()
 
+    def running_label(i):
+        r = w.running
+        return f"Zastavit úkol: {r['task']['doc'][:40]}" if r else "Zastavit běžící úkol"
+
     menu = Menu(
+        # stav
         Item(lambda i: f"Office-Live {__version__}" + (f" – {w.agent}" if w.agent else ""), None, enabled=False),
-        Item(lambda i: w.status[:90], None, enabled=False),
+        Item(lambda i: "● " + w.status[:88], None, enabled=False),
         Menu.SEPARATOR,
-        Item("Režim: jen Claude Code (živý přístup do dokumentu)", set_mode(False),
-             checked=lambda i: not w.watching, radio=True),
-        Item("Režim: hlídat komentáře a odpovídat", set_mode(True),
-             checked=lambda i: w.watching, radio=True),
-        Item(lambda i: "Aplikace: " + " + ".join(n for a, n, _ in APPS if app_on(a)), apps_menu),
-        Item(lambda i: "AI agent: " + dict(AGENTS_AI)[agent_ai()].split(" (")[0], ai_menu),
-        Item(lambda i: "Model agenta (Claude): " + dict(MODELS).get(config().get("model") or "",
-                                                                  config().get("model")).split(" –")[0],
+        # nejčastější akce
+        Item("Zkontrolovat komentáře teď", check_now, default=True, enabled=lambda i: w.watching and not w.paused()),
+        Item(running_label, stop_task, enabled=lambda i: w.running is not None),
+        Item(lambda i: "Obnovit úpravy (teď pozastaveno)" if w.paused() else "Pozastavit všechny úpravy",
+             toggle_pause, checked=lambda i: w.paused()),
+        Menu.SEPARATOR,
+        # nastavení
+        Item(lambda i: "Úkoly z komentářů: " + ("hlídat" if w.watching else "nehlídat"), mode_menu),
+        Item(lambda i: "Aplikace: " + " + ".join(n for a, n, _ in APPS if app_on(a)), apps_menu,
+             visible=len(APPS) > 1),
+        Item(lambda i: "AI agent: " + ai_name(), ai_menu),
+        Item(lambda i: "Oprávnění agenta: " + dict(ACCESS)[access_level()], access_menu),
+        Item(lambda i: "Model: " + dict(MODELS).get(config().get("model") or "", config().get("model")).split(" –")[0],
              model_menu, visible=lambda i: agent_ai() == "claude"),
-        Item(lambda i: "Oprávnění agenta: " + dict(ACCESS)[access_level()].split(" –")[0].split(" (")[0], access_menu),
-        Item(claude_label, claude_menu, visible=lambda i: agent_ai() == "claude"),
+        Item(where_label, where_menu, visible=lambda i: agent_ai() == "claude"),
         Menu.SEPARATOR,
-        Item("Pozastavit všechny úpravy", toggle_pause, checked=lambda i: w.paused()),
-        Item("Zastavit právě běžící úkol", stop_task, enabled=lambda i: w.running is not None),
-        Item("Zkontrolovat komentáře teď", check_now, default=True, enabled=lambda i: w.watching),
-        Menu.SEPARATOR,
+        # ostatní
+        Item("Spouštět po přihlášení", toggle_autostart, checked=lambda i: os.path.exists(autostart_path())),
         Item("Otevřít protokol", lambda i, it: open_path(LOG)),
         Item("Otevřít složku Office-Live", lambda i, it: open_path(HERE)),
-        Item("Spouštět po přihlášení", toggle_autostart, checked=lambda i: os.path.exists(autostart_path())),
         Menu.SEPARATOR,
         Item("Ukončit Office-Live", quit_),
     )

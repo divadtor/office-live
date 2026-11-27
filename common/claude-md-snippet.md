@@ -20,11 +20,10 @@
   zadavatele) je pokračování úkolu i bez zmínky `@…` – vezmi v úvahu celé vlákno.
 - **Komentáře nikdy sám neuzavírej** (neoznačuj jako vyřešené), ani po splnění úkolu – uzavírá je
   zadavatel; `word_resolve_comment` jen na výslovný pokyn uživatele.
-- **Ikona Office-Live** (oznamovací oblast / lišta nabídek; Word i Excel – menu *Aplikace*) má dva režimy: *jen Claude Code* (živý přístup
-  do dokumentu, komentáře se nehlídají) a *hlídat komentáře a odpovídat* (úkoly z komentářů zpracuje
-  automaticky). Když tě uživatel v session požádá „zpracuj komentáře“, postupuj podle `word_list_tasks`.
-  Agent spuštěný ikonou má oprávnění podle menu *Oprávnění agenta* (výchozí *Plná – jako Claude Code*:
-  e-mail, kalendář, soubory, web … v režimu auto; dále *Čtení* a *Jen dokument*).
+- **Ikona Office-Live** (oznamovací oblast / lišta nabídek) hlídá Word i Excel. V menu: *Úkoly z komentářů*
+  (hlídat / nehlídat – agent pak pracuje jen na pokyn z této session), *Aplikace*, *AI agent* (Claude Code / Codex),
+  *Oprávnění agenta* (výchozí *Plná*; dále *Čtení* a *Jen dokument*), *Model*, *Kde běží Claude Code*.
+  Když tě uživatel v session požádá „zpracuj komentáře“, postupuj podle `word_list_tasks` / `excel_list_tasks`.
 - Když server hlásí „Office-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
 - Před úpravou si načti osnovu / odstavce (indexy se po vložení či smazání posouvají).
 - Na macOS je odpověď na komentář nový komentář „↳ …“ a vyřešení udělá uživatel.
