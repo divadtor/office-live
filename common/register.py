@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Přidá / odebere server word-live v ~/.claude.json (uživatelská úroveň Claude Code).
-   register.py add <cesta .claude.json> <python.exe> <server.py>
-   register.py remove <cesta .claude.json>
+   register.py add <cesta .claude.json> <python.exe> <server.py> [jméno, výchozí word-live]
+   register.py remove <cesta .claude.json> [jméno]
    register.py md <cesta CLAUDE.md> <claude-md-snippet.md>   (doplní / aktualizuje pokyn)"""
 import hashlib, json, os, shutil, sys, time
 
@@ -86,22 +86,23 @@ def main():
     action, path = sys.argv[1], sys.argv[2]
     if action == "md":
         return update_md(path, sys.argv[3])
+    name = (sys.argv[5] if action == "add" else sys.argv[3]) if len(sys.argv) > (5 if action == "add" else 3) else NAME
     data = load(path)
     servers = data.setdefault("mcpServers", {})
     if action == "add":
         py, server = sys.argv[3], sys.argv[4]
         entry = {"type": "stdio", "command": py, "args": [server], "env": {"PYTHONIOENCODING": "utf-8"}}
-        if servers.get(NAME) == entry:
-            print("   OK  registrace je aktuální")
+        if servers.get(name) == entry:
+            print(f"   OK  registrace {name} je aktuální")
             return
-        servers[NAME] = entry
+        servers[name] = entry
         save(path, data)
-        print(f"   OK  zaregistrováno v {path}")
+        print(f"   OK  {name} zaregistrován v {path}")
     elif action == "remove":
-        if NAME in servers:
-            del servers[NAME]
+        if name in servers:
+            del servers[name]
             save(path, data)
-            print(f"   OK  registrace odebrána z {path}")
+            print(f"   OK  registrace {name} odebrána z {path}")
         else:
             print("   OK  server nebyl zaregistrován")
     else:

@@ -24,7 +24,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "1.7.1"
+__version__ = "1.8.0"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta

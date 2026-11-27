@@ -1,10 +1,10 @@
-# word-live 1.7.1 – živé úpravy dokumentů ve Wordu z Claude Code
+# word-live 1.8.0 – živé úpravy dokumentů ve Wordu z Claude Code
 
 Doplněk (MCP server) pro **Claude Code**, který umožní Claudovi číst a upravovat dokumenty
 **otevřené v Microsoft Wordu**. Změny se objeví okamžitě v otevřeném okně – bez zavírání
 a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se zapnutým AutoSave.
 
-Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27.
+Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27, 1.8.0 (excel-live: živá práce se sešity v Excelu, log změn ClaudeLog s vrácením) 2026-11-27.
 
 Zdrojový kód: https://github.com/martinsirovy/word-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/word-live/releases/latest) (zipy pro Windows a Mac).
@@ -199,6 +199,31 @@ na serveru spouštět server word-live na tomto počítači přímo (`ssh mac �
 klíč v `authorized_keys` omezený `command=` jen na server). Pro to slouží `install.sh --server-only` (jen server,
 bez ikony a registrace) a hlídač bez ikony na serveru `word_live_tray.py --headless`. Tunel z ikony (výše) naopak
 funguje i za NATem / firewallem, protože spojení navazuje počítač s Wordem.
+
+## Excel – excel-live (Windows, od 1.8.0)
+Instalátor pro Windows nainstaluje i server **excel-live** (když najde Excel). Claude Code pak pracuje i se
+sešity otevřenými v Excelu – změny se objeví hned v okně, sešit se neukládá bez pokynu. Příklady:
+- *„Co je v otevřeném sešitu? Shrň listy a tabulky.“*
+- *„Do listu Rozpočet doplň řádek Cestovné 12 000 a uprav součet.“*
+- *„Projdi komentáře v sešitu a zpracuj úkoly pro mě.“*
+
+Nástroje: `excel_list_workbooks`, `excel_overview` (listy, tabulky, pojmenované oblasti), `excel_read`
+(hodnoty + vzorce), `excel_find`, `excel_get_selection`, `excel_write` (hodnoty i vzorce; kontrola `expect`),
+`excel_insert_rows`, `excel_delete_rows`, `excel_undo_last`, `excel_list_comments`, `excel_add_comment`,
+`excel_reply_comment`, `excel_list_tasks`, `excel_save` (jen na pokyn).
+
+Rozdíly proti Wordu (dané Excelem):
+- **Sledované změny Excel nemá** a úpravy přes COM nejdou vrátit Ctrl+Z. Každou úpravu agenta proto server
+  zapíše do listu **ClaudeLog** (čas, agent, list, oblast, původní a nový obsah) a `excel_undo_last` ji vrátí –
+  jen když buňky mezitím nikdo nezměnil. Vrácení smazaných řádků obnoví jejich obsah, ne odkazy jiných vzorců na
+  ně (server na to při mazání upozorní). Vypnutí logu: `config.json` → `"excel_log": false` (pak nejde vracet);
+  zvýraznění změněných buněk žlutě: `"excel_highlight": true`.
+- **Komentáře** (vlákna) Excel vždy podepíše účtem uživatele – odpovědi agenta proto začínají „ClaudeMS: …“.
+  Úkoly v komentářích (`@Claude …`) mají stejná pravidla jako ve Wordu; hlídání komentářů ikonou Word-Live
+  pro Excel zatím není – úkoly zpracujete v Claude Code pokynem „zpracuj komentáře v sešitu“.
+- Když v Excelu právě editujete buňku nebo je otevřený dialog, Excel příkazy odmítá – server chvíli čeká a pak
+  ohlásí „dokončete úpravu buňky (Enter / Esc)“.
+- *Pozastavit všechny úpravy* v ikoně Word-Live platí i pro Excel. Mac verze excel-live zatím není.
 
 ## Bezpečnost a chování
 - Úpravy jsou **sledované změny s autorem `Claude<iniciály>`** – ve Wordu je přijmete nebo odmítnete.

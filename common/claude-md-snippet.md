@@ -28,3 +28,7 @@
 - Když server hlásí „Word-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
 - Před úpravou si načti osnovu / odstavce (indexy se po vložení či smazání posouvají).
 - Na macOS je odpověď na komentář nový komentář „↳ …“ a vyřešení udělá uživatel.
+- **Excel (Windows, server `excel-live`, nástroje `excel_*`):** sešity otevřené v Excelu čti `excel_overview` /
+  `excel_read`, zapisuj `excel_write` (vzorce anglicky, s čárkou; dosavadní hodnoty předej v `expect`). Excel nemá
+  sledované změny – každá úprava se zapíše do listu ClaudeLog a vrátí ji `excel_undo_last`. Úkoly v komentářích
+  (`excel_list_tasks`) mají stejná pravidla jako ve Wordu; odpovědi agenta podepisuje text „ClaudeXY:“.

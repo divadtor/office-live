@@ -11,8 +11,8 @@ $cfg = Join-Path $TargetHome ".claude.json"
 $py = (Get-Command python -ErrorAction SilentlyContinue).Source
 $reg = Join-Path $here "register.py"
 if (-not (Test-Path $reg)) { $reg = Join-Path $env:TEMP "wordlive-register.py"; Copy-Item (Join-Path $dest "register.py") $reg -ErrorAction SilentlyContinue }
-if ($py -and (Test-Path $reg) -and (Test-Path $cfg)) { & $py $reg remove $cfg }
-else { Write-Host "Registraci odeberte ručně: v $cfg smažte položku mcpServers.word-live" -ForegroundColor Yellow }
+if ($py -and (Test-Path $reg) -and (Test-Path $cfg)) { & $py $reg remove $cfg; & $py $reg remove $cfg "excel-live" }
+else { Write-Host "Registraci odeberte ručně: v $cfg smažte položky mcpServers.word-live a excel-live" -ForegroundColor Yellow }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -match 'word_live_tray\.py' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

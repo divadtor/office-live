@@ -130,7 +130,7 @@ if ($realHome) {
         Where-Object { $_.CommandLine -match 'word_live_tray\.py' } |
         ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 }
-foreach ($f in @("server.py", "word_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py")) {
+foreach ($f in @("server.py", "excel_server.py", "word_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py")) {
     Copy-Item (Src $f) (Join-Path $dest $f) -Force
 }
 Ok $dest
@@ -144,6 +144,15 @@ if ($LASTEXITCODE -ne 0) { throw "Registrace selhala." }
 Step "Ověření"
 & $py (Join-Path $dest "selftest.py") $py $server
 if ($LASTEXITCODE -ne 0) { throw "Server se nespustil – viz chyba výše." }
+
+Step "Excel (excel-live)"
+if (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Excel.Application\CurVer" -ErrorAction SilentlyContinue) {
+    $xserver = Join-Path $dest "excel_server.py"
+    & $py (Src "register.py") add $cfg $py $xserver "excel-live"
+    if ($LASTEXITCODE -ne 0) { throw "Registrace excel-live selhala." }
+    & $py (Join-Path $dest "selftest.py") $py $xserver
+    if ($LASTEXITCODE -ne 0) { Warn "excel-live se nespustil – Word funguje dál, viz chyba výše." }
+} else { Warn "Microsoft Excel nebyl nalezen – excel-live se neregistruje." }
 
 Step "Jméno agenta ve Wordu (Claude + iniciály)"
 $cfgFile = Join-Path $dest "config.json"

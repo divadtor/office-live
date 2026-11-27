@@ -1,8 +1,10 @@
-# word-live – AI agent Claude živě ve Wordu
+# word-live – AI agent Claude živě ve Wordu (a v Excelu)
 
 Claude Code čte a upravuje dokumenty **otevřené v Microsoft Wordu** – jako sledované změny podepsané
 `Claude<iniciály>` (např. ClaudeMS). Úkoly mu zadáte i **komentářem ve Wordu** (`@Claude zkrať tento odstavec`):
 ikona Word-Live ho převezme, agent ho provede a odpoví do vlákna komentáře.
+
+**Novinka 1.8.0 – excel-live:** na Windows totéž pro sešity otevřené v Excelu (čtení, zápis hodnot a vzorců, komentáře); Excel nemá sledované změny, proto každou úpravu agenta zapíše do listu `ClaudeLog` a umí ji vrátit.
 
 ## ⬇️ Stáhnout (nejnovější verze)
 
@@ -27,7 +29,7 @@ Podrobný návod (instalace, použití, úkoly v komentářích, ikona Word-Live
 
 | Složka | Obsah |
 |---|---|
-| [`windows/`](windows) | verze pro Windows: server `server.py` (Word přes COM), instalátor `install.cmd` / `install.ps1`, `uninstall.ps1` |
+| [`windows/`](windows) | verze pro Windows: server `server.py` (Word přes COM), `excel_server.py` (Excel přes COM), instalátor `install.cmd` / `install.ps1`, `uninstall.ps1` |
 | [`macos/`](macos) | verze pro Mac: server `server_mac.py` (Word přes AppleScript), `install.sh`, `uninstall.sh`, test `selftest_mac.py` |
 | [`common/`](common) | společné pro obě: ikona Word-Live a hlídač komentářů `word_live_tray.py`, `register.py`, `selftest.py`, pokyn pro CLAUDE.md |
 | [`docs/`](docs) | návod |

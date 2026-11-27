@@ -17,12 +17,15 @@ async def main():
             await s.initialize()
             tools = (await s.list_tools()).tools
             print(f"   OK  server běží, nástrojů: {len(tools)}")
-            res = await s.call_tool("word_list_documents", {})
+            excel = os.path.basename(SERVER).startswith("excel")
+            app, what = ("Excel", "sešitů") if excel else ("Word", "dokumentů")
+            res = await s.call_tool("excel_list_workbooks" if excel else "word_list_documents", {})
             if getattr(res, "is_error", getattr(res, "isError", False)):
-                print("   !   Word: " + " ".join(getattr(c, "text", "") for c in res.content)[:200])
+                print(f"   !   {app}: " + " ".join(getattr(c, "text", "") for c in res.content)[:200])
             else:
-                docs = [json.loads(c.text) for c in res.content if getattr(c, "text", None)]
-                print(f"   OK  Word běží, otevřených dokumentů: {len(docs)}")
+                sc = getattr(res, "structured_content", None) or getattr(res, "structuredContent", None)
+                docs = sc["result"] if isinstance(sc, dict) and isinstance(sc.get("result"), list) else                     [c for c in res.content if getattr(c, "text", None)]
+                print(f"   OK  {app} běží, otevřených {what}: {len(docs)}")
 
 
 try:
