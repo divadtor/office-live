@@ -19,6 +19,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import unicodedata
 
@@ -27,7 +28,7 @@ try:  # mcp >= 2
 except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
 
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 MAX_TEXT = 4000
 US, RS = "\x1f", "\x1e"
 
@@ -1085,5 +1086,37 @@ def word_save(doc: str = "") -> dict:
     return {"saved": _osa(SAVE, _resolve(doc))}
 
 
+def _run_http(port: int):
+    """Režim pro vzdálený Claude Code (SSH tunel z ikony Word-Live): HTTP jen na 127.0.0.1, přístup jen
+    s tokenem z proměnné WORD_LIVE_TOKEN (hlavička Authorization: Bearer …)."""
+    import hmac
+    import uvicorn
+    token = os.environ.get("WORD_LIVE_TOKEN", "")
+    if len(token) < 16:
+        raise SystemExit("WORD_LIVE_TOKEN chybí nebo je příliš krátký")
+    try:  # přes tunel přichází Host 127.0.0.1:<vzdálený port> – přístup chrání token, ne kontrola hostitele
+        from mcp.server.transport_security import TransportSecuritySettings
+        app = mcp.streamable_http_app(host="127.0.0.1",
+                                      transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False))
+    except ImportError:
+        app = mcp.streamable_http_app(host="127.0.0.1")
+    want = ("Bearer " + token).encode()
+
+    async def guarded(scope, receive, send):
+        if scope["type"] == "http":
+            got = dict(scope.get("headers") or []).get(b"authorization", b"")
+            if not hmac.compare_digest(got, want):
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"text/plain; charset=utf-8")]})
+                await send({"type": "http.response.body", "body": b"word-live: unauthorized"})
+                return
+        await app(scope, receive, send)
+
+    uvicorn.run(guarded, host="127.0.0.1", port=port, log_level="warning")
+
+
 if __name__ == "__main__":
-    mcp.run()
+    if "--http" in sys.argv:  # pro vzdálený Claude Code přes SSH tunel (spouští ikona Word-Live)
+        _run_http(int(sys.argv[sys.argv.index("--http") + 1]))
+    else:
+        mcp.run()

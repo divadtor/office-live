@@ -12,9 +12,13 @@ Word-Live – stavová ikona (oznamovací oblast Windows / lišta nabídek macOS
 Spuštění:  pythonw word_live_tray.py   (Windows, bez okna)   |   python3 word_live_tray.py   (macOS)
 """
 import asyncio
+import base64
 import glob
 import json
 import os
+import random
+import secrets
+import shlex
 import shutil
 import socket
 import subprocess
@@ -25,7 +29,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "1.6.1"
+__version__ = "1.7.0"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -182,6 +186,219 @@ class Word:
             pass
 
 
+# ---------------------------------------------------------------- vzdálený Claude Code přes SSH
+# Claude Code běží na serveru, Word na tomto počítači. Ikona spustí word-live v režimu HTTP (jen 127.0.0.1,
+# přístup s tokenem) a otevře tunel `ssh -R`: na serveru je pak word-live na http://127.0.0.1:<port>/mcp.
+# Tunel slouží interaktivním session Claude Code na serveru (registrace „word-live“ v jeho ~/.claude.json)
+# i úkolům z komentářů (`claude -p` se spouští na serveru přes ssh).
+
+REMOTE_PORT = 47614
+REMOTE_PATH = ('export PATH="$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin:/usr/local/bin:'
+               '/opt/homebrew/bin:$PATH"')
+SSH_OPTS = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=15",
+            "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3"]
+
+
+def hidden() -> dict:
+    return {"creationflags": 0x08000000} if IS_WIN else {"start_new_session": True}  # bez okna konzole
+
+
+def ssh_exe() -> str | None:
+    p = config().get("ssh_path")
+    if p and os.path.exists(p):
+        return p
+    if IS_WIN:
+        p = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "OpenSSH", "ssh.exe")
+        if os.path.exists(p):
+            return p
+    return shutil.which("ssh")
+
+
+def ssh_hosts() -> list:
+    """Servery pro menu: naposledy použité + hostitelé z ~/.ssh/config (bez zástupných znaků)."""
+    hosts = list(config().get("ssh_hosts", []))
+    try:
+        with open(os.path.expanduser("~/.ssh/config"), encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.strip().split()
+                if len(parts) >= 2 and parts[0].lower() == "host":
+                    hosts += [h for h in parts[1:] if not any(c in h for c in "*?!")]
+    except Exception:
+        pass
+    out = []
+    for h in hosts:
+        if h and h not in out:
+            out.append(h)
+    return out[:12]
+
+
+def ssh_target(host: str) -> list:
+    """„uživatel@server:2222“ → ["-p", "2222", "uživatel@server"]; alias z ~/.ssh/config beze změny."""
+    if host.count(":") == 1 and host.rsplit(":", 1)[1].isdigit():
+        h, p = host.rsplit(":", 1)
+        return ["-p", p, h]
+    return [host]
+
+
+def remote_sh(script: str) -> str:
+    """Příkaz pro vzdálený shell: skript jde v base64 – diakritika ani uvozovky se cestou nepoškodí."""
+    return f'sh -c "$(echo {base64.b64encode(script.encode("utf-8")).decode()} | base64 -d)"'
+
+
+class Remote:
+    """Tunel SSH k serveru s Claude Code (stav: off / connecting / up / error)."""
+
+    def __init__(self):
+        self.host = ""
+        self.server = None
+        self.tunnel = None
+        self.lport = 0
+        self.state, self.msg = "off", ""
+        self.stop_ev = threading.Event()
+
+    @staticmethod
+    def token() -> str:
+        t = config().get("ssh_token")
+        if not t or len(t) < 32:
+            t = secrets.token_urlsafe(32)
+            save_config(ssh_token=t)
+        return t
+
+    @staticmethod
+    def rport() -> int:
+        return int(config().get("ssh_remote_port", REMOTE_PORT))
+
+    def server_json(self) -> dict:
+        return {"type": "http", "url": f"http://127.0.0.1:{self.rport()}/mcp",
+                "headers": {"Authorization": "Bearer " + self.token()}}
+
+    def run(self, script: str, timeout=60, host=None):
+        """Krátký příkaz na serveru (registrace apod.) → (návratový kód, výstup)."""
+        cmd = [ssh_exe(), *SSH_OPTS, *ssh_target(host or self.host), remote_sh(script)]
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout, **hidden())
+        return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace").strip()
+
+    def set_host(self, host: str):
+        old = self.host
+        self.stop()
+        self.host = host
+        if old and old != host:  # registraci na původním serveru uklidit (na pozadí, chyba nevadí)
+            threading.Thread(target=self._unregister, args=(old,), daemon=True).start()
+        if host:
+            self.stop_ev = threading.Event()
+            threading.Thread(target=self._run, args=(self.stop_ev,), daemon=True).start()
+
+    def _unregister(self, host):
+        try:
+            rc, out = self.run(f"{REMOTE_PATH}\nclaude mcp remove -s user word-live", host=host)
+            log(f"SSH {host}: registrace word-live odebrána" if rc == 0 else f"SSH {host}: odebrání registrace: {out[-150:]}")
+        except Exception as e:
+            log(f"SSH {host}: odebrání registrace selhalo: {e}")
+
+    def stop(self):
+        self.stop_ev.set()
+        for p in (self.tunnel, self.server):
+            try:
+                if p and p.poll() is None:
+                    p.terminate()
+            except Exception:
+                pass
+        self.tunnel = self.server = None
+        self.state, self.msg = "off", ""
+
+    def _start_server(self):
+        if self.server and self.server.poll() is None:
+            return
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        self.lport = s.getsockname()[1]
+        s.close()
+        e = server_entry("remote")
+        env = {**os.environ, **e["env"], "WORD_LIVE_TOKEN": self.token()}
+        errf = open(os.path.join(STATE, "remote-server.log"), "a", encoding="utf-8")
+        self.server = subprocess.Popen([e["command"], *e.get("args", []), "--http", str(self.lport)], env=env,
+                                       stdin=subprocess.DEVNULL, stdout=errf, stderr=errf, **hidden())
+        time.sleep(2.5)
+        if self.server.poll() is not None:
+            raise RuntimeError("word-live (HTTP) se nespustil – viz state\\remote-server.log")
+
+    def _run(self, stop_ev):
+        delay = 5
+        ssh = ssh_exe()
+        errpath = os.path.join(STATE, "ssh-tunnel.log")
+        while not stop_ev.is_set():
+            try:
+                if not ssh:
+                    raise RuntimeError("chybí klient ssh (Windows: Nastavení → Volitelné funkce → Klient OpenSSH)")
+                self.state, self.msg = "connecting", f"připojuji {self.host}…"
+                self._start_server()
+                ef = open(errpath, "w", encoding="utf-8")
+                rport = self.rport()
+                self.tunnel = subprocess.Popen(
+                    [ssh, *SSH_OPTS, "-o", "ExitOnForwardFailure=yes", "-N",
+                     "-R", f"127.0.0.1:{rport}:127.0.0.1:{self.lport}", *ssh_target(self.host)],
+                    stdin=subprocess.DEVNULL, stdout=ef, stderr=ef, **hidden())
+                if stop_ev.wait(5):
+                    break
+                if self.tunnel.poll() is not None:
+                    ef.close()
+                    raise RuntimeError(open(errpath, encoding="utf-8", errors="replace").read().strip()[-300:]
+                                       or f"ssh skončil s kódem {self.tunnel.returncode}")
+                # registrace pro interaktivní session Claude Code na serveru (claude mcp add-json, uživatelská úroveň)
+                cfg = shlex.quote(json.dumps(self.server_json()))
+                rc, out = self.run(f"{REMOTE_PATH}\ncommand -v claude >/dev/null 2>&1 || "
+                                   f"{{ echo 'Claude Code na serveru nenalezen (PATH)'; exit 3; }}\n"
+                                   f"claude mcp remove -s user word-live >/dev/null 2>&1\n"
+                                   f"claude mcp add-json -s user word-live {cfg}")
+                self.state = "up"
+                self.msg = f"připojeno – {self.host}, port {rport}" + ("" if rc == 0 else f" (registrace: {out[-80:]})")
+                log(f"SSH {self.host}: tunel 127.0.0.1:{rport} → word-live; "
+                    + ("zaregistrováno v Claude Code na serveru" if rc == 0 else f"registrace selhala: {out[-200:]}"))
+                delay = 5
+                while not stop_ev.is_set() and self.tunnel.poll() is None and self.server.poll() is None:
+                    stop_ev.wait(3)
+                if stop_ev.is_set():
+                    break
+                ef.close()
+                raise RuntimeError("spojení přerušeno: " + (open(errpath, encoding="utf-8", errors="replace")
+                                                            .read().strip()[-200:] or "server word-live skončil"))
+            except Exception as e:
+                msg = str(e).replace("\r", " ").replace("\n", " ")
+                if "remote port forwarding failed" in msg:  # port na serveru obsazený (jiný uživatel / tunel)
+                    new = random.randint(20000, 60000)
+                    save_config(ssh_remote_port=new)
+                    msg, delay = f"port {self.rport()} na serveru obsazený – zkouším {new}", 1
+                if stop_ev.is_set():
+                    break
+                self.state, self.msg = "error", msg[:200]
+                log(f"SSH {self.host}: {msg[:300]}")
+                try:
+                    if self.tunnel and self.tunnel.poll() is None:
+                        self.tunnel.terminate()
+                except Exception:
+                    pass
+                stop_ev.wait(delay)
+                delay = min(delay * 2, 120)
+
+
+def ask_host() -> str:
+    """Dialog pro zadání serveru SSH (Windows: tkinter, macOS: AppleScript)."""
+    prompt = ("Server s Claude Code – alias z ~/.ssh/config nebo uživatel@server[:port].\n"
+              "Přihlášení musí fungovat klíčem bez zadávání hesla.")
+    if IS_MAC:
+        r = subprocess.run(["osascript", "-e", f'text returned of (display dialog "{prompt}" default answer "" '
+                            f'with title "Word-Live – Claude Code přes SSH")'], capture_output=True, text=True)
+        return r.stdout.strip()
+    import tkinter as tk
+    from tkinter import simpledialog
+    root = tk.Tk()
+    root.withdraw()
+    root.attributes("-topmost", True)
+    v = simpledialog.askstring("Word-Live – Claude Code přes SSH", prompt, parent=root)
+    root.destroy()
+    return (v or "").strip()
+
+
 # ---------------------------------------------------------------- agent na pozadí
 
 # ---------------------------------------------------------------- oprávnění agenta na pozadí (menu ikony)
@@ -283,6 +500,9 @@ class Watcher:
         self.icon = None
         self.claude = find_claude()
         self.last_done = ""
+        self.remote = Remote()
+        if config().get("ssh_host"):
+            self.remote.set_host(config()["ssh_host"])
 
     # ---- pomocné
     @staticmethod
@@ -334,6 +554,7 @@ class Watcher:
             self.kick.wait(interval)
             self.kick.clear()
         self.stop_task("Word-Live ukončen")
+        self.remote.stop()
         self.word.close()
 
     def tick(self):
@@ -410,9 +631,19 @@ class Watcher:
     def start_task(self, t):
         k = self.key(t)
         self.handled.add(k)
-        if not self.claude or not os.path.exists(self.claude):
+        host = config().get("ssh_host", "")
+        if host and self.remote.state != "up":
+            try:
+                self.reply(t, f"❌ {t['agent']}: Claude Code na serveru {host} není dostupný – tunel SSH není "
+                              f"připojen ({self.remote.msg or 'neznámý stav'}). Zkuste to znovu po připojení, nebo "
+                              f"v ikoně Word-Live přepněte na Claude Code na tomto počítači.")
+            except Exception:
+                self.handled.discard(k)
+            log(f"úkol odmítnut – SSH {host} nepřipojen: {self.remote.msg}")
+            return
+        if not host and (not self.claude or not os.path.exists(self.claude)):
             self.claude = find_claude()  # po aktualizaci VS Code / aplikace Claude se cesta (číslo verze) mění
-        if not self.claude:
+        if not host and not self.claude:
             self.reply(t, f"❌ {t['agent']}: na tomto počítači nebyl nalezen Claude Code – úkol nelze spustit.")
             log("Claude Code nenalezen – nastavte claude_path v config.json")
             return
@@ -436,25 +667,34 @@ class Watcher:
         rules = RULES.format(agent=t["agent"], owner=t["owner"], comment=t["comment"],
                              access_rule=ACCESS_RULE[level], data_rule="" if level == "dokument" else DATA_RULE)
         never = "mcp__word-live__word_resolve_comment"  # komentáře uzavírá zadavatel – vždy
+        claude = "claude" if host else self.claude
+        if host:  # na serveru: word-live přes tunel (konfigurace jako text JSON)
+            remote_cfg = json.dumps({"mcpServers": {"word-live": self.remote.server_json()}})
         if level == "dokument":
-            mcp_cfg = os.path.join(STATE, "agent-mcp.json")
-            with open(mcp_cfg, "w", encoding="utf-8") as f:
-                json.dump({"mcpServers": {"word-live": server_entry("agent")}}, f, ensure_ascii=False)
-            cmd = [self.claude, "-p", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp_cfg,
+            if host:
+                mcp_cfg = remote_cfg
+            else:
+                mcp_cfg = os.path.join(STATE, "agent-mcp.json")
+                with open(mcp_cfg, "w", encoding="utf-8") as f:
+                    json.dump({"mcpServers": {"word-live": server_entry("agent")}}, f, ensure_ascii=False)
+            cmd = [claude, "-p", "--tools", "", "--strict-mcp-config", "--mcp-config", mcp_cfg,
                    "--allowedTools", "mcp__word-live__*", "--disallowedTools", f"mcp__word-live__word_save,{never}",
                    "--permission-mode", "dontAsk"]
         elif level == "cteni":  # MCP servery a konektory uživatele, povolené jen čtecí nástroje
-            cmd = [self.claude, "-p", "--tools", "Read,Glob,Grep,WebSearch,ToolSearch",
+            cmd = [claude, "-p", "--tools", "Read,Glob,Grep,WebSearch,ToolSearch",
                    "--allowedTools", ",".join(["mcp__word-live__*"] + READ_TOOLS),
                    "--disallowedTools", f"mcp__word-live__word_save,{never}", "--permission-mode", "dontAsk"]
         else:  # plna – stejné nástroje a režim oprávnění jako interaktivní Claude Code (auto)
-            cmd = [self.claude, "-p", "--permission-mode", "auto", "--disallowedTools", never]
+            cmd = [claude, "-p", "--permission-mode", "auto", "--disallowedTools", never]
+        if host and level != "dokument":
+            cmd += ["--mcp-config", remote_cfg]
         cmd += ["--no-session-persistence", "--append-system-prompt", rules]
         if config().get("model"):
             cmd += ["--model", config()["model"]]
         work = os.path.join(STATE, "work")
         os.makedirs(work, exist_ok=True)
-        logpath = os.path.join(STATE, f"task-{datetime.now():%Y%m%d-%H%M%S}.log")
+        stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+        logpath = os.path.join(STATE, f"task-{stamp}.log")
         lf = open(logpath, "w", encoding="utf-8")
         lf.write(f"# {t['doc']}\n# úkol: {t['request']}\n\n")
         lf.flush()
@@ -465,12 +705,22 @@ class Watcher:
             kw["start_new_session"] = True
         # role „agent“ zdědí i server word-live spuštěný Claude Code (blokace uzavírání komentářů, ikona)
         kw["env"] = {**os.environ, "WORD_LIVE_ROLE": "agent", "PYTHONIOENCODING": "utf-8"}
+        remote_pid = ""
+        if host:
+            # na serveru: PID do souboru (Zastavit úkol ho ukončí i tam), stdin s úkolem předat přes fd 3
+            remote_pid = f"${{TMPDIR:-/tmp}}/word-live-task-{stamp}-{os.getpid()}.pid"
+            script = (f"{REMOTE_PATH}\nmkdir -p \"$HOME/.word-live/work\" && cd \"$HOME/.word-live/work\" || exit 1\n"
+                      f"exec 3<&0\n{' '.join(shlex.quote(a) for a in cmd)} <&3 &\n"
+                      f"echo $! > \"{remote_pid}\"\nwait $!\nrc=$?\nrm -f \"{remote_pid}\"\nexit $rc")
+            cmd = [ssh_exe(), *SSH_OPTS, *ssh_target(host), remote_sh(script)]
+            lf.write(f"# Claude Code: na serveru {host} (SSH)\n")
         lf.write(f"# oprávnění: {dict(ACCESS)[level]}\n\n")
         lf.flush()
         proc = subprocess.Popen(cmd, cwd=work, stdin=subprocess.PIPE, stdout=lf, stderr=subprocess.STDOUT, **kw)
         proc.stdin.write(task_prompt(t, ctx).encode("utf-8"))
         proc.stdin.close()
-        self.running = {"proc": proc, "task": t, "started": time.time(), "log": logpath, "lf": lf, "reason": ""}
+        self.running = {"proc": proc, "task": t, "started": time.time(), "log": logpath, "lf": lf, "reason": "",
+                        "host": host, "remote_pid": remote_pid}
         log(f"⏳ start: {t['doc']} – {t['request'][:100]} (log {os.path.basename(logpath)})")
 
     def check_running(self):
@@ -516,6 +766,13 @@ class Watcher:
             return
         r["reason"] = reason
         p = r["proc"]
+        if r.get("host") and r.get("remote_pid"):  # ukončit i Claude Code na serveru
+            try:
+                pid = r["remote_pid"]
+                self.remote.run(f'[ -f "{pid}" ] && kill $(cat "{pid}") 2>/dev/null; rm -f "{pid}"',
+                                host=r["host"], timeout=20)
+            except Exception as e:
+                log(f"SSH: ukončení úkolu na serveru selhalo: {e}")
         try:
             if IS_WIN:
                 subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True,
@@ -677,6 +934,59 @@ def main():
     access_menu = Menu(*[Item(label, set_access(a), checked=(lambda a: lambda i: access_level() == a)(a), radio=True)
                          for a, label in ACCESS])
 
+    # Claude Code: tento počítač / server přes SSH
+    def use_host(host: str):
+        try:
+            hosts = [host] + [h for h in config().get("ssh_hosts", []) if h != host] if host else None
+            save_config(ssh_host=host, **({"ssh_hosts": hosts[:8]} if hosts else {}))
+        except Exception as e:
+            log(f"config: {e}")
+        w.remote.set_host(host)
+        log("Claude Code: " + (f"na serveru {host} (SSH)" if host else "tento počítač"))
+        w.kick.set()
+
+    def pick_host(host: str):
+        return lambda icon, item: use_host(host)
+
+    def add_host(icon, item):
+        def ask():
+            try:
+                h = ask_host()
+            except Exception as e:
+                log(f"dialog SSH: {e}")
+                return
+            if h:
+                use_host(h)
+        threading.Thread(target=ask, daemon=True).start()
+
+    def remove_host(icon, item):
+        h = config().get("ssh_host", "")
+        if h:
+            save_config(ssh_hosts=[x for x in config().get("ssh_hosts", []) if x != h])
+            use_host("")
+
+    def host_items():
+        cur = config().get("ssh_host", "")
+        yield Item("Tento počítač (místní Claude Code)", pick_host(""), checked=lambda i: not config().get("ssh_host"),
+                   radio=True)
+        for h in ssh_hosts():
+            yield Item(f"Server přes SSH: {h}", pick_host(h),
+                       checked=(lambda h: lambda i: config().get("ssh_host") == h)(h), radio=True)
+        yield Menu.SEPARATOR
+        yield Item("Přidat server SSH…", add_host)
+        if cur:
+            yield Item(f"Odebrat {cur} ze seznamu", remove_host)
+            yield Item(lambda i: "Tunel: " + (w.remote.msg or w.remote.state)[:80], None, enabled=False)
+
+    def claude_label(i):
+        h = config().get("ssh_host", "")
+        if not h:
+            return "Claude Code: tento počítač"
+        mark = {"up": "✓", "connecting": "…", "error": "⚠"}.get(w.remote.state, "")
+        return f"Claude Code: {h} (SSH) {mark}"
+
+    claude_menu = Menu(lambda: tuple(host_items()))
+
     def toggle_pause(icon, item):
         if w.paused():
             os.remove(PAUSE_FLAG)
@@ -701,6 +1011,7 @@ def main():
             log(f"autostart: {e}")
 
     def quit_(icon, item):
+        w.remote.stop()
         w.stop.set()
         w.kick.set()
         try:
@@ -721,6 +1032,7 @@ def main():
         Item(lambda i: "Model agenta: " + dict(MODELS).get(config().get("model") or "", config().get("model")).split(" –")[0],
              model_menu),
         Item(lambda i: "Oprávnění agenta: " + dict(ACCESS)[access_level()].split(" –")[0].split(" (")[0], access_menu),
+        Item(claude_label, claude_menu),
         Menu.SEPARATOR,
         Item("Pozastavit všechny úpravy", toggle_pause, checked=lambda i: w.paused()),
         Item("Zastavit právě běžící úkol", stop_task, enabled=lambda i: w.running is not None),

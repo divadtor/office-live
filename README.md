@@ -1,10 +1,10 @@
-# word-live 1.6.1 – živé úpravy dokumentů ve Wordu z Claude Code
+# word-live 1.7.0 – živé úpravy dokumentů ve Wordu z Claude Code
 
 Doplněk (MCP server) pro **Claude Code**, který umožní Claudovi číst a upravovat dokumenty
 **otevřené v Microsoft Wordu**. Změny se objeví okamžitě v otevřeném okně – bez zavírání
 a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se zapnutým AutoSave.
 
-Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23.
+Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Word-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files) 2026-11-27.
 
 | Systém | Stav | Instalace |
 |---|---|---|
@@ -15,11 +15,14 @@ Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS
 - Desktopový **Microsoft Word** (Microsoft 365 / Office 2016+, na Macu Word 16+).
 - **Claude Code** – desktopová aplikace Claude (karta Code) nebo `claude` v terminálu.
 - **Python 3.10+**
-  - Windows: python.org nebo `winget install --id Python.Python.3.13 -e` (ne Microsoft Store),
+  - Windows: když chybí, instalátor nabídne instalaci Pythonu 3.13 **pro všechny uživatele do
+    `C:\Program Files\Python313`** (winget; Windows si vyžádá potvrzení správce; bez dotazu `-InstallPython`).
+    Ručně: python.org → *Customize installation* → *Install Python for all users* (ne Microsoft Store).
+    Diakritika ve jméně uživatele či v cestě (např. `C:\Users\Liškář`) od 1.7.0 nevadí,
   - macOS: `brew install python@3.13` nebo python.org (systémový python3 3.9 nestačí).
 
 ## Instalace – Windows
-1. Rozbalte **`word-live-1.6.1-windows.zip`** kamkoli k sobě (vznikne složka `word-live-windows`).
+1. Rozbalte **`word-live-1.7.0-windows.zip`** kamkoli k sobě (vznikne složka `word-live-windows`).
 2. Dvakrát klikněte na **`install.cmd`**.
 3. Spusťte **novou session** Claude Code a zeptejte se: *„Jaké dokumenty mám otevřené ve Wordu?“*
 
@@ -37,7 +40,7 @@ Aktualizace = spustit `install.cmd` z nové verze. Odinstalace = `uninstall.ps1`
 (v `%USERPROFILE%\.claude\tools\word-live\`).
 
 ## Instalace – macOS (beta)
-1. Rozbalte **`word-live-1.6.1-macos.zip`** (např. do Stažených souborů; vznikne složka `word-live-macos`).
+1. Rozbalte **`word-live-1.7.0-macos.zip`** (např. do Stažených souborů; vznikne složka `word-live-macos`).
 2. Otevřete **Terminál** a spusťte (cestu upravte podle umístění):
    ```
    bash ~/Downloads/word-live-macos/install.sh
@@ -157,6 +160,29 @@ kdyby dělalo potíže), `"screen_freeze": true` (během úpravy nepřekreslovat
 
 **Rychlost** (dokument o 500 odstavcích): osnova i čtení dokumentu < 1 s (čte se celý dokument naráz jako
 XML), úprava odstavce / buňky ~1–2 s, úkol z komentáře od zadání po odpověď ✅ ~20 s (převzetí do ~10 s).
+
+## Claude Code na vzdáleném serveru (SSH) – od 1.7.0
+Když Claude Code používáte na serveru (přes SSH) a Word máte na svém počítači, ikona Word-Live je propojí:
+**pravým tlačítkem na ikonu → Claude Code → Přidat server SSH…** a zadejte alias z `~/.ssh/config`
+nebo `uživatel@server[:port]`. Ikona pak:
+- spustí word-live v režimu HTTP jen na `127.0.0.1` tohoto počítače, přístup jen s náhodným tokenem
+  (`ssh_token` v `config.json`),
+- otevře tunel `ssh -R` – na serveru je word-live na `http://127.0.0.1:47614/mcp` (port `ssh_remote_port`;
+  když je obsazený, ikona zvolí jiný),
+- zaregistruje ho v Claude Code na serveru (`claude mcp add-json -s user word-live …`) – **interaktivní session
+  na serveru** tak vidí nástroje `word_*` vašeho Wordu, dokud tunel běží,
+- **úkoly z komentářů** spouští na serveru (`ssh … claude -p`) se zvoleným oprávněním a modelem;
+  *Zastavit právě běžící úkol* ukončí i proces na serveru.
+
+Podmínky: přihlášení klíčem bez zadávání hesla (ssh-agent nebo klíč bez passphrase – ikona se na heslo neptá),
+na Windows klient OpenSSH (součást Windows 10/11), na serveru Linux/macOS se shellem `sh` a přihlášený Claude Code
+(`claude` v `~/.local/bin` nebo na PATH). Neznámý klíč serveru se při prvním spojení přijme
+(`StrictHostKeyChecking=accept-new`). Stav tunelu je v menu (✓ připojeno, … připojuji, ⚠ chyba) a v protokolu;
+po výpadku se tunel sám obnoví. Návrat: *Claude Code → Tento počítač* (registraci na serveru ikona odebere).
+
+**Bezpečnost:** kdo zná token, může přes tunel upravovat vaše otevřené dokumenty. Token je v `config.json` na tomto
+počítači a v `~/.claude.json` na serveru – používejte jen server, kterému věříte (správce serveru by se k tunelu
+dostal). *Pozastavit všechny úpravy* v ikoně platí i pro vzdálený Claude Code.
 
 ## Bezpečnost a chování
 - Úpravy jsou **sledované změny s autorem `Claude<iniciály>`** – ve Wordu je přijmete nebo odmítnete.

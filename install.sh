@@ -93,14 +93,14 @@ echo "   (macOS se může zeptat, zda Terminál smí ovládat Microsoft Word –
 
 step "Jméno agenta ve Wordu (Claude + iniciály)"
 CFG="$DEST/config.json"
-if [ -n "$USER_NAME" ]; then
-  "$VPY" -c 'import json,sys; json.dump({"user_name": sys.argv[2]}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)' "$CFG" "$USER_NAME"
+WHO=""
+if [ -n "$USER_NAME" ]; then  # doplnit do config.json (ostatní nastavení ikony zachovat)
+  "$VPY" -c 'import json,os,sys; p=sys.argv[1]; c=json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}; c["user_name"]=sys.argv[2]; json.dump(c, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)' "$CFG" "$USER_NAME"
   WHO="$USER_NAME"
 elif [ -f "$CFG" ]; then
   WHO="$("$VPY" -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("user_name",""))' "$CFG")"
-else
-  WHO="$(id -F 2>/dev/null || true)"
 fi
+[ -n "$WHO" ] || WHO="$(id -F 2>/dev/null || true)"
 [ -n "$WHO" ] || WHO="$USER"
 INI="$("$VPY" -c 'import sys; sys.path.insert(0, sys.argv[1]); from server_mac import _initials; print(_initials(sys.argv[2]))' "$DEST" "$WHO")"
 c_ok "uživatel: $WHO → agent ve Wordu: Claude$INI (při shodě iniciál v dokumentu Claude${INI}2 …)"
