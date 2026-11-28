@@ -19,15 +19,15 @@ MAKE_DOC = r'''
 tell application "Microsoft Word"
   activate
   set d to make new document
-  set content of text object of d to "Testovací nadpis" & return & "První odstavec s textem smluvní výzkum." & return & "Druhý odstavec." & return & "Třetí odstavec ke smazání."
+  set content of text object of d to "Testovací nadpis" & return & "První odstavec s textem smluvní výzkum." & return & "Druhý odstavec." & return & "Třetí odstavec ke smazání." & return & "" & return & "Konec."
   try
     set style of paragraph 1 of d to style heading1
   end try
-  set r to create range d start (end of content of text object of d) end (end of content of text object of d)
-  insert paragraph after r
-  set tr to text object of paragraph (count of paragraphs of d) of d
+  -- tabulka do sbaleného rozsahu na začátku předposledního odstavce: vložení do posledního odstavce
+  -- (značka konce dokumentu) Word pro Mac zasekne (AppleEvent timeout) a pak spadne
+  set wl_s to start of content of text object of paragraph 5 of d
   try
-    make new table at d with properties {text object:tr, number of rows:2, number of columns:2}
+    make new table at d with properties {text object:(create range d start wl_s end wl_s), number of rows:2, number of columns:2}
   end try
   return name of d
 end tell
