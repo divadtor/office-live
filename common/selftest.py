@@ -17,9 +17,11 @@ async def main():
             await s.initialize()
             tools = (await s.list_tools()).tools
             print(f"   OK  server běží, nástrojů: {len(tools)}")
-            excel = os.path.basename(SERVER).startswith("excel")
-            app, what = ("Excel", "sešitů") if excel else ("Word", "dokumentů")
-            res = await s.call_tool("excel_list_workbooks" if excel else "word_list_documents", {})
+            kind = os.path.basename(SERVER)[:3]   # exc / ppt / ser(ver)
+            app, what, fn = {"exc": ("Excel", "sešitů", "excel_list_workbooks"),
+                             "ppt": ("PowerPoint", "prezentací", "ppt_list_presentations")}.get(
+                kind, ("Word", "dokumentů", "word_list_documents"))
+            res = await s.call_tool(fn, {})
             if getattr(res, "is_error", getattr(res, "isError", False)):
                 print(f"   !   {app}: " + " ".join(getattr(c, "text", "") for c in res.content)[:200])
             else:

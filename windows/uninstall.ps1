@@ -1,5 +1,5 @@
 ﻿<#
-  Office-Live – odinstalace: odebere registrace word-live a excel-live z %USERPROFILE%\.claude.json a smaže
+  Office-Live – odinstalace: odebere registrace word-live, excel-live a ppt-live z %USERPROFILE%\.claude.json a smaže
   %USERPROFILE%\.claude\tools\office-live. Balíčky mcp/pywin32 a pokyn v CLAUDE.md ponechá.
   powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 #>
@@ -11,10 +11,10 @@ $cfg = Join-Path $TargetHome ".claude.json"
 $py = (Get-Command python -ErrorAction SilentlyContinue).Source
 $reg = Join-Path $here "register.py"
 if (-not (Test-Path $reg)) { $reg = Join-Path $env:TEMP "wordlive-register.py"; Copy-Item (Join-Path $dest "register.py") $reg -ErrorAction SilentlyContinue }
-if ($py -and (Test-Path $reg) -and (Test-Path $cfg)) { & $py $reg remove $cfg; & $py $reg remove $cfg "excel-live" }
+if ($py -and (Test-Path $reg) -and (Test-Path $cfg)) { & $py $reg remove $cfg; & $py $reg remove $cfg "excel-live"; & $py $reg remove $cfg "ppt-live" }
 $ctoml = Join-Path $TargetHome ".codex\config.toml"
-if ($py -and (Test-Path $reg) -and (Test-Path $ctoml)) { & $py $reg codex-remove $ctoml "word-live"; & $py $reg codex-remove $ctoml "excel-live" }
-else { Write-Host "Registraci odeberte ručně: v $cfg smažte položky mcpServers.word-live a excel-live" -ForegroundColor Yellow }
+if ($py -and (Test-Path $reg) -and (Test-Path $ctoml)) { & $py $reg codex-remove $ctoml "word-live"; & $py $reg codex-remove $ctoml "excel-live"; & $py $reg codex-remove $ctoml "ppt-live" }
+else { Write-Host "Registraci odeberte ručně: v $cfg smažte položky mcpServers.word-live, excel-live a ppt-live" -ForegroundColor Yellow }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -match '(word|office)_live_tray\.py|wl_bridge\.py' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

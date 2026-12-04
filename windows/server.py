@@ -25,7 +25,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta
@@ -402,11 +402,11 @@ def _agent(app, d, register: bool = True, scan: bool = True) -> str:
             pass  # např. chráněný dokument – jméno se použije i bez zápisu do registru
     return name
 
-def _version_kw() -> dict:
+def _version_kw(version: str = "") -> dict:
     """Verze serveru do odpovědi na initialize (serverInfo.version) – jen SDK, které to umí."""
     import inspect
     try:
-        return {"version": __version__} if "version" in inspect.signature(FastMCP.__init__).parameters else {}
+        return {"version": version or __version__} if "version" in inspect.signature(FastMCP.__init__).parameters else {}
     except (TypeError, ValueError):
         return {}
 

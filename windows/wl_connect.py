@@ -2,7 +2,7 @@
 resp. administrators_authorized_keys u správců); zakládá ho install.ps1 -ServerKey.
 
 stdin/stdout SSH relace přepojí na server.py, který spustil most (wl_bridge.py) v relaci uživatele.
-Roli (watcher/agent) a server (word/excel, výchozí word) předá hub jako „příkaz“ ssh, např. „excel agent“ –
+Roli (watcher/agent) a server (word/excel/ppt, výchozí word) předá hub jako „příkaz“ ssh, např. „excel agent“ –
 sem dorazí v SSH_ORIGINAL_COMMAND.
 """
 import msvcrt
@@ -20,7 +20,7 @@ def main():
         msvcrt.setmode(fd, os.O_BINARY)
     words = os.environ.get("SSH_ORIGINAL_COMMAND", "").split()
     role = next((w for w in words if w in ("watcher", "agent")), "")
-    which = "excel" if "excel" in words else "word"
+    which = "excel" if "excel" in words else "ppt" if "ppt" in words else "word"
     with open(os.path.join(HERE, "bridge.key"), "rb") as f:
         key = f.read().strip()
     try:

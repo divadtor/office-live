@@ -8,7 +8,8 @@ Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS
 D. Rota: přístup „server volá tento počítač“ v instalátoru – most pro Windows a omezený klíč; registrace na serveru se
 jménem počítače; excel_find vynechává list ClaudeLog; srozumitelná hláška, když je Word/Excel jen na úvodní obrazovce
 nebo v jiné relaci; server hlásí svou verzi; samooprava mezipaměti gen_py po úklidu složky TEMP; oprava selftestu na
-Macu, který shazoval Word) 2026-12-04.
+Macu, který shazoval Word) 2026-12-04, **2.3.0** (PowerPoint – ppt-live: čtení a úpravy snímků, textů, tabulek a
+poznámek s logem změn a vrácením, úkoly v komentářích v ikoně Office-Live) 2026-12-04.
 
 Zdrojový kód: https://github.com/martinsirovy/office-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/latest) (zipy pro Windows a Mac).
@@ -280,7 +281,31 @@ Rozdíly proti Wordu (dané Excelem):
 - Když v Excelu právě editujete buňku nebo je otevřený dialog, Excel příkazy odmítá – server chvíli čeká a pak
   ohlásí „dokončete úpravu buňky (Enter / Esc)“.
 - *Pozastavit všechny úpravy* v ikoně Office-Live platí i pro Excel. Mac verze excel-live zatím není.
-- V menu ikony **Aplikace** zapnete / vypnete hlídání Wordu a Excelu zvlášť (nastavení `"apps"` v config.json).
+- V menu ikony **Aplikace** zapnete / vypnete hlídání Wordu, Excelu a PowerPointu zvlášť (nastavení `"apps"` v config.json).
+
+## PowerPoint – ppt-live (Windows, od 2.3.0)
+Instalátor pro Windows nainstaluje i server **ppt-live** (když najde PowerPoint). Claude Code pak pracuje i s
+prezentacemi otevřenými v PowerPointu – změny se objeví hned v okně, prezentace se neukládá bez pokynu. Příklady:
+- *„Shrň otevřenou prezentaci po snímcích.“*
+- *„Za snímek 3 přidej snímek Harmonogram se čtyřmi body a doplň poznámky řečníka.“*
+- *„Na snímku 5 zkrať odrážky na max. 8 slov.“* · *„Nahraď v celé prezentaci 2026 za 2027.“*
+
+Nástroje: `ppt_list_presentations`, `ppt_overview` (snímky, nadpisy, rozložení), `ppt_read_slide` (tvary, text s
+úrovněmi odrážek, tabulky, poznámky), `ppt_find`, `ppt_get_selection`, `ppt_set_text` (odstavce na řádcích, úroveň odrážky
+tabulátory, `**tučně**`; kontrola `expect`), `ppt_replace_text`, `ppt_set_table_cell`, `ppt_set_notes`,
+`ppt_add_slide` (rozložení podle názvu), `ppt_delete_slide`, `ppt_move_slide`, `ppt_undo_last`, `ppt_list_changes`,
+`ppt_list_comments`, `ppt_add_comment`, `ppt_reply_comment`, `ppt_list_tasks`, `ppt_save` (jen na pokyn).
+
+Rozdíly proti Wordu (dané PowerPointem):
+- **Sledované změny PowerPoint nemá.** Každou úpravu agenta server zapíše do logu změn (na tomto počítači,
+  `state\ppt-log-<id>.json`; id prezentace je uložené v ní, takže přežije uložení pod jiným jménem) a
+  `ppt_undo_last` ji vrátí – jen když místo mezitím nikdo nezměnil. Smazaný snímek se vrátí z kopie prezentace
+  pořízené těsně před smazáním. U textu se vrací znění a úrovně odrážek, ne zvláštní formát jednotlivých slov.
+- **Komentáře** PowerPoint podepíše účtem uživatele – text agenta proto začíná „ClaudeMS: …“. Úkoly v komentářích
+  (`@Claude …`) **zpracuje ikona Office-Live sama** – stačí komentář na snímku, např. „@Claude zkrať odrážky“.
+- Neuložená prezentace mění v PowerPointu název podle nadpisu prvního snímku – agent ji proto adresuje cestou
+  (`Presentation1` …). Obrázky, grafy a animace agent čte jen jako typ tvaru a neupravuje je.
+- *Pozastavit všechny úpravy* v ikoně platí i pro PowerPoint. Mac verze ppt-live zatím není.
 
 ## Bezpečnost a chování
 - Úpravy jsou **sledované změny s autorem `Claude<iniciály>`** – ve Wordu je přijmete nebo odmítnete.
@@ -302,6 +327,8 @@ Rozdíly proti Wordu (dané Excelem):
 | `word_list_tasks` | úkoly pro agenta zadané v komentářích (stav, vlákno, komentovaný text) |
 | `word_list_revisions` | sledované změny |
 | `word_save` | uložení (jen na pokyn) |
+
+Excel (`excel_*`) a PowerPoint (`ppt_*`) – viz jejich kapitoly výše.
 
 Rozvržení tabulek (šířky sloupců apod.) zatím nemá vlastní nástroj – Claude ho umí udělat
 skriptem přes stejné rozhraní.

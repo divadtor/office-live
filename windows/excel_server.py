@@ -28,7 +28,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.2.0"
+__version__ = "2.3.0"
 LOG_SHEET = "ClaudeLog"
 LOG_HEAD = ["Čas", "Agent", "Akce", "List", "Oblast", "Popis", "Stav", "Data (pro vrácení)"]
 MAX_JSON = 30000          # limit textu v buňce Excelu je 32 767 znaků
@@ -39,7 +39,7 @@ XL_ERRORS = {-2146826281: "#DIV/0!", -2146826246: "#N/A", -2146826259: "#NAME?",
 
 mcp = FastMCP(
     "excel-live",
-    **W._version_kw(),
+    **W._version_kw(__version__),
     instructions=(
         "Nástroje pro práci se sešity otevřenými v běžícím Microsoft Excelu. Postup: excel_list_workbooks → "
         "excel_overview / excel_read → úprava (excel_write, excel_insert_rows, excel_delete_rows). "

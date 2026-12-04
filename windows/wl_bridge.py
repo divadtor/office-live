@@ -7,7 +7,7 @@ Most běží v relaci uživatele (naplánovaná úloha při přihlášení, Logo
 127.0.0.1 a pro každé spojení spustí vlastní server.py, jehož stdin/stdout přeposílá. Spojení se prokazuje
 klíčem ze souboru bridge.key (čte jen uživatel). Klientem je wl_connect.py (vynucený příkaz SSH klíče serveru
 v authorized_keys: command="…wl_connect.py",restrict). Úlohu „Office-Live most“ zakládá install.ps1.
-Hlavička spojení: „<klíč> <role> [word|excel]“ (bez třetího pole = word, kvůli starším klientům).
+Hlavička spojení: „<klíč> <role> [word|excel|ppt]“ (bez třetího pole = word, kvůli starším klientům).
 """
 import hmac
 import os
@@ -22,7 +22,7 @@ PORT = 47614
 KEY_FILE = os.path.join(HERE, "bridge.key")
 LOG = os.path.join(HERE, "state", "bridge.log")
 ROLES = {"", "watcher", "agent"}
-SERVERS = {"word": "server.py", "excel": "excel_server.py"}
+SERVERS = {"word": "server.py", "excel": "excel_server.py", "ppt": "ppt_server.py"}
 
 
 def log(msg):

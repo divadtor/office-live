@@ -1,5 +1,6 @@
 ﻿<#
-  Office-Live – instalace MCP serverů word-live a excel-live pro Claude Code (živé úpravy ve Wordu a Excelu)
+  Office-Live – instalace MCP serverů word-live, excel-live a ppt-live pro Claude Code (živé úpravy ve Wordu,
+  Excelu a PowerPointu)
 
   Použití:  pravým tlačítkem na install.cmd → Spustit, nebo v PowerShellu:
             powershell -ExecutionPolicy Bypass -File .\install.ps1 [-AddClaudeMd] [-Python C:\cesta\python.exe] [-UserName "Jméno Příjmení"]
@@ -146,7 +147,7 @@ if ((Test-Path (Join-Path $old "config.json")) -and -not (Test-Path (Join-Path $
     Ok "nastavení převzato z $old"
 }
 foreach ($f in @("server.py", "excel_server.py", "office_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py",
-                 "wl_bridge.py", "wl_connect.py")) {
+                 "wl_bridge.py", "wl_connect.py", "ppt_server.py")) {
     Copy-Item (Src $f) (Join-Path $dest $f) -Force
 }
 Ok $dest
@@ -169,6 +170,19 @@ if (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Excel.Application\CurVer" -Err
     & $py (Join-Path $dest "selftest.py") $py $xserver
     if ($LASTEXITCODE -ne 0) { Warn "excel-live se nespustil – Word funguje dál, viz chyba výše." }
 } else { Warn "Microsoft Excel nebyl nalezen – excel-live se neregistruje." }
+
+Step "PowerPoint (ppt-live)"
+$hasPpt = [bool](Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\PowerPoint.Application\CurVer" -ErrorAction SilentlyContinue)
+if ($hasPpt) {
+    $pserver = Join-Path $dest "ppt_server.py"
+    & $py (Src "register.py") add $cfg $py $pserver "ppt-live"
+    if ($LASTEXITCODE -ne 0) { throw "Registrace ppt-live selhala." }
+    & $py (Join-Path $dest "selftest.py") $py $pserver
+    if ($LASTEXITCODE -ne 0) { Warn "ppt-live se nespustil – Word a Excel fungují dál, viz chyba výše." }
+} else {
+    Warn "Microsoft PowerPoint nebyl nalezen – ppt-live se neregistruje."
+    Remove-Item (Join-Path $dest "ppt_server.py") -ErrorAction SilentlyContinue   # ikona pak PowerPoint nenabízí
+}
 
 # soubory authorized_keys tohoto uživatele: běžný účet ~\.ssh\authorized_keys, správce (skupina S-1-5-32-544,
 # i bez zvýšení oprávnění) C:\ProgramData\ssh\administrators_authorized_keys – jen ten Windows OpenSSH u správců čte
@@ -257,6 +271,9 @@ if ($ServerKey -or $RemoteAccess) {
     if (Test-Path (Join-Path $dest "excel_server.py")) {
         Write-Host "     claude mcp add-json -s user excel-live-$sfx '{`"command`":`"ssh`",`"args`":[`"-T`",`"-o`",`"BatchMode=yes`",`"$me`",`"excel`"]}'"
     }
+    if (Test-Path (Join-Path $dest "ppt_server.py")) {
+        Write-Host "     claude mcp add-json -s user ppt-live-$sfx '{`"command`":`"ssh`",`"args`":[`"-T`",`"-o`",`"BatchMode=yes`",`"$me`",`"ppt`"]}'"
+    }
 }
 
 Step "OpenAI Codex (volitelně)"
@@ -269,6 +286,9 @@ if ($codex) {
         if (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Excel.Application\CurVer" -ErrorAction SilentlyContinue) {
             & $py (Src "register.py") codex $ctoml $py (Join-Path $dest "excel_server.py") "excel-live"
         }
+    }
+    if (Test-Path (Join-Path $dest "ppt_server.py")) {
+        & $py (Src "register.py") codex $ctoml $py (Join-Path $dest "ppt_server.py") "ppt-live"
     }
     if ($AddClaudeMd) { & $py (Src "register.py") md (Join-Path $TargetHome ".codex\AGENTS.md") (Src "claude-md-snippet.md") }
     if (-not $claudeBin) {
@@ -336,5 +356,5 @@ if ($realHome -and (Test-Path $old)) {   # dřívější word-live: nastavení p
 }
 
 Write-Host "`nHotovo. Spusťte NOVOU session Claude Code (desktop app nebo 'claude' v terminálu) –" -ForegroundColor Green
-Write-Host "servery word-live a excel-live se načtou při startu session. Vyzkoušejte: 'jaké dokumenty mám otevřené ve Wordu?'" -ForegroundColor Green
-Write-Host "Úkoly můžete zadávat i komentářem ve Wordu: '@$pre$ini zkrať tento odstavec' – ikona Office-Live ho zpracuje sama (ve Wordu i v Excelu)." -ForegroundColor Green
+Write-Host "servery word-live, excel-live a ppt-live se načtou při startu session. Vyzkoušejte: 'jaké dokumenty mám otevřené ve Wordu?'" -ForegroundColor Green
+Write-Host "Úkoly můžete zadávat i komentářem ve Wordu: '@$pre$ini zkrať tento odstavec' – ikona Office-Live ho zpracuje sama (ve Wordu, Excelu i PowerPointu)." -ForegroundColor Green

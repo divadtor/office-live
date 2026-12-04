@@ -20,10 +20,10 @@
   zadavatele) je pokračování úkolu i bez zmínky `@…` – vezmi v úvahu celé vlákno.
 - **Komentáře nikdy sám neuzavírej** (neoznačuj jako vyřešené), ani po splnění úkolu – uzavírá je
   zadavatel; `word_resolve_comment` jen na výslovný pokyn uživatele.
-- **Ikona Office-Live** (oznamovací oblast / lišta nabídek) hlídá Word i Excel. V menu: *Úkoly z komentářů*
+- **Ikona Office-Live** (oznamovací oblast / lišta nabídek) hlídá Word, Excel i PowerPoint. V menu: *Úkoly z komentářů*
   (hlídat / nehlídat – agent pak pracuje jen na pokyn z této session), *Aplikace*, *AI agent* (Claude Code / Codex),
   *Oprávnění agenta* (výchozí *Plná*; dále *Čtení* a *Jen dokument*), *Model*, *Kde běží Claude Code*.
-  Když tě uživatel v session požádá „zpracuj komentáře“, postupuj podle `word_list_tasks` / `excel_list_tasks`.
+  Když tě uživatel v session požádá „zpracuj komentáře“, postupuj podle `word_list_tasks` / `excel_list_tasks` / `ppt_list_tasks`.
 - Když server hlásí „Office-Live je pozastavený“, uživatel úpravy zastavil v ikoně – nic neupravuj a řekni mu to.
 - Před úpravou si načti osnovu / odstavce (indexy se po vložení či smazání posouvají).
 - Na macOS je odpověď na komentář nový komentář „↳ …“ a vyřešení udělá uživatel.
@@ -31,3 +31,6 @@
   `excel_read`, zapisuj `excel_write` (vzorce anglicky, s čárkou; dosavadní hodnoty předej v `expect`). Excel nemá
   sledované změny – každá úprava se zapíše do listu ClaudeLog a vrátí ji `excel_undo_last`. Úkoly v komentářích
   (`excel_list_tasks`) mají stejná pravidla jako ve Wordu; odpovědi agenta podepisuje text „ClaudeXY:“.
+- **PowerPoint (Windows, server `ppt-live`, nástroje `ppt_*`):** prezentace čti `ppt_overview` / `ppt_read_slide`,
+  upravuj `ppt_set_text` (odstavce na řádcích, odrážky tabulátory; dosavadní text v `expect`), `ppt_add_slide` aj.
+  PowerPoint nemá sledované změny – úpravy jdou do logu a vrátí je `ppt_undo_last`. Prezentaci adresuj cestou.
