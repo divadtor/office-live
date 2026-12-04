@@ -31,7 +31,7 @@ Podrobný návod (instalace, použití, úkoly v komentářích, ikona Office-Li
 
 | Složka | Obsah |
 |---|---|
-| [`windows/`](windows) | verze pro Windows: server `server.py` (Word přes COM), `excel_server.py` (Excel přes COM), instalátor `install.cmd` / `install.ps1`, `uninstall.ps1` |
+| [`windows/`](windows) | verze pro Windows: server `server.py` (Word přes COM), `excel_server.py` (Excel přes COM), instalátor `install.cmd` / `install.ps1`, `uninstall.ps1`, most pro přístup ze serveru `wl_bridge.py` / `wl_connect.py` |
 | [`macos/`](macos) | verze pro Mac: server `server_mac.py` (Word přes AppleScript), `install.sh`, `uninstall.sh`, test `selftest_mac.py` |
 | [`common/`](common) | společné pro obě: ikona Office-Live a hlídač komentářů `office_live_tray.py`, `register.py`, `selftest.py`, pokyn pro CLAUDE.md |
 | [`docs/`](docs) | návod |

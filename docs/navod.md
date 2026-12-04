@@ -4,7 +4,11 @@ Doplněk (MCP server) pro **Claude Code**, který umožní Claudovi číst a upr
 **otevřené v Microsoft Wordu**. Změny se objeví okamžitě v otevřeném okně – bez zavírání
 a znovuotevírání souboru. Funguje i s dokumenty na SharePointu/OneDrivu se zapnutým AutoSave.
 
-Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Office-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27, 1.8.0 (excel-live: živá práce se sešity v Excelu, log změn ClaudeLog s vrácením) 2026-11-27, **2.0.0 – Office-Live** (jedna aplikace pro Word i Excel: ikona Office-Live hlídá komentáře v obou, menu *Aplikace*, tunel SSH i pro Excel; instalace do `.claude/tools/office-live`, převezme nastavení z word-live) 2026-11-27, **2.1.0** (podpora OpenAI Codex místo Claude Code – agent CodexXY; nová duhová ikona) 2026-11-27, 2.1.1 (přehlednější menu ikony přizpůsobené zvolenému agentovi, barvy ikony) 2026-11-27.
+Autor: Martin Sirový (KEE FEL ZČU). 1.0.0 (Windows) 2026-11-18, 1.1.0 (+ macOS beta) 2026-11-23, 1.2.0 (jména agentů Claude<iniciály> pro společnou práci) 2026-11-23, 1.3.0 (úkoly v komentářích, ikona Office-Live, souběžná práce) 2026-11-23, 1.3.1 (úkoly se zpracují i když kurzor zůstal v kartě komentáře) 2026-11-23, 1.4.0 (přepínač režimu, vlákno jako konverzace, agent komentáře neuzavírá) 2026-11-23, 1.4.1 (rychlejší úpravy bez blikání, levnější hlídání) 2026-11-23, 1.5.0 (rychlé čtení dokumentu, úkol z komentáře ~20 s místo ~60 s) 2026-11-23, 1.6.0 (oprávnění agenta: výchozí plná jako Claude Code – e-mail, kalendář, soubory) 2026-11-23, 1.6.1 (ikona najde Claude Code i po aktualizaci VS Code / aplikace Claude) 2026-11-23, 1.7.0 (Claude Code na vzdáleném serveru přes SSH; instalace funguje i s diakritikou v cestě, Python lze nainstalovat do Program Files; opravy verze pro Mac otestované na skutečném Macu – David Rot; agent dostává text chyb nástrojů; instalátor nepřepisuje ručně upravený pokyn v CLAUDE.md) 2026-11-27, 1.7.1 (repozitář rozdělený na windows/, macos/, common/; balíčky ke stažení se stálým odkazem na nejnovější verzi; výchozí oprávnění agenta *Plná – jako Claude Code*) 2026-11-27, 1.8.0 (excel-live: živá práce se sešity v Excelu, log změn ClaudeLog s vrácením) 2026-11-27, **2.0.0 – Office-Live** (jedna aplikace pro Word i Excel: ikona Office-Live hlídá komentáře v obou, menu *Aplikace*, tunel SSH i pro Excel; instalace do `.claude/tools/office-live`, převezme nastavení z word-live) 2026-11-27, **2.1.0** (podpora OpenAI Codex místo Claude Code – agent CodexXY; nová duhová ikona) 2026-11-27, 2.1.1 (přehlednější menu ikony přizpůsobené zvolenému agentovi, barvy ikony) 2026-11-27, **2.2.0** (podle testu
+D. Rota: přístup „server volá tento počítač“ v instalátoru – most pro Windows a omezený klíč; registrace na serveru se
+jménem počítače; excel_find vynechává list ClaudeLog; srozumitelná hláška, když je Word/Excel jen na úvodní obrazovce
+nebo v jiné relaci; server hlásí svou verzi; samooprava mezipaměti gen_py po úklidu složky TEMP; oprava selftestu na
+Macu, který shazoval Word) 2026-12-04.
 
 Zdrojový kód: https://github.com/martinsirovy/office-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/latest) (zipy pro Windows a Mac).
@@ -191,15 +195,29 @@ se zálohou; nástroje se schvalují automaticky – `default_tools_approval_mod
   Claude Code.
 
 ## Claude Code na vzdáleném serveru (SSH) – od 1.7.0
-Když Claude Code používáte na serveru (přes SSH) a Word máte na svém počítači, ikona Office-Live je propojí:
-**pravým tlačítkem na ikonu → Kde běží Claude Code → Přidat server SSH…** a zadejte alias z `~/.ssh/config`
+Když Claude Code používáte na serveru a Word / Excel máte na svém počítači, jsou dvě varianty propojení:
+
+| | **A) počítač otevře tunel na server** (ikona) | **B) server volá tento počítač** (most, od 2.2) |
+|---|---|---|
+| Nastavení | menu ikony → *Kde běží Claude Code → Přidat server SSH…* | `install.ps1 -ServerKey "<klíč serveru>"` / `install.sh --server-key "<klíč>"` |
+| Kdo navazuje spojení | počítač s Wordem → server | server → počítač s Wordem |
+| Co smí počítač na serveru | **plný shell** (spouští tam `claude -p`, registruje servery) | nic – na server nepotřebuje přístup |
+| Co smí server na počítači | jen nástroje přes tunel (s tokenem) | jen spustit servery Office-Live (klíč omezený `command=…,restrict`) |
+| Síť | funguje i za NATem (stačí ven na SSH) | server musí počítač vidět (např. Tailscale, VPN) a na počítači běží SSH server |
+| Úkoly z komentářů | ikona je spouští na serveru | hlídač na serveru (`office_live_tray.py --headless`) |
+| Vhodné, když | server je váš / důvěryhodný | server je sdílený či správcovský a nemá dostat přístup z počítačů |
+
+### A) Tunel z ikony
+**Pravým tlačítkem na ikonu → Kde běží Claude Code → Přidat server SSH…** a zadejte alias z `~/.ssh/config`
 nebo `uživatel@server[:port]`. Ikona pak:
 - spustí word-live v režimu HTTP jen na `127.0.0.1` tohoto počítače, přístup jen s náhodným tokenem
   (`ssh_token` v `config.json`),
 - otevře tunel `ssh -R` – na serveru je word-live na `http://127.0.0.1:47614/mcp` (port `ssh_remote_port`;
   když je obsazený, ikona zvolí jiný),
-- zaregistruje ho v Claude Code na serveru (`claude mcp add-json -s user word-live …`) – **interaktivní session
-  na serveru** tak vidí nástroje `word_*` vašeho Wordu, dokud tunel běží,
+- zaregistruje ho v Claude Code na serveru (`claude mcp add-json -s user word-live-<počítač> …`, od 2.2 se jménem
+  počítače, aby se počítače sdílející server nepřepisovaly; vlastní přípona: `"ssh_mcp_suffix"` v `config.json`,
+  `""` = jen `word-live`) – **interaktivní session na serveru** tak vidí nástroje `word_*` vašeho Wordu, dokud
+  tunel běží,
 - **úkoly z komentářů** spouští na serveru (`ssh … claude -p`) se zvoleným oprávněním a modelem;
   *Zastavit právě běžící úkol* ukončí i proces na serveru.
 
@@ -217,11 +235,26 @@ Další nastavení v `config.json`: `"ssh_agent_cwd"` – pracovní adresář ag
 aby agent dostal jeho CLAUDE.md a paměť; výchozí `~/.word-live/work`), `"agent_cwd"` – totéž pro místní
 Claude Code, `"ssh_path"` – cesta ke klientu ssh.
 
-**Opačný směr (D. Rot, ověřeno na Macu):** když je počítač s Wordem dostupný ze serveru přes SSH, může Claude Code
-na serveru spouštět server word-live na tomto počítači přímo (`ssh mac … server_mac.py` jako stdio MCP server;
-klíč v `authorized_keys` omezený `command=` jen na server). Pro to slouží `install.sh --server-only` (jen server,
-bez ikony a registrace) a hlídač bez ikony na serveru `office_live_tray.py --headless`. Tunel z ikony (výše) naopak
-funguje i za NATem / firewallem, protože spojení navazuje počítač s Wordem.
+### B) Server volá tento počítač (most – D. Rot, ověřeno na Macu i Windows)
+Claude Code na serveru spouští servery Office-Live na vašem počítači přes SSH jako stdio MCP server. Klíč serveru
+je v `authorized_keys` omezený (`command=…,restrict`) – server tak na počítači nespustí nic jiného a počítač na
+server nepotřebuje žádný přístup.
+
+- **Windows:** `install.ps1 -ServerKey "ssh-ed25519 AAAA… server"` (bez klíče `-RemoteAccess` – jen vypíše řádek).
+  Word a Excel jsou přes COM vidět jen ze stejné relace Windows, SSH relace je jiná – instalátor proto založí
+  naplánovanou úlohu **„Office-Live most“** (`wl_bridge.py`, běží v relaci přihlášeného uživatele, poslouchá jen na
+  `127.0.0.1:47614`, spojení prokazuje klíčem `bridge.key`) a klíč serveru omezí na `wl_connect.py`. Klíč se zapíše
+  do `~\.ssh\authorized_keys`, u účtu ve skupině Správci do `C:\ProgramData\ssh\administrators_authorized_keys`
+  (jen ten Windows OpenSSH u správců čte; zápis vyžaduje instalaci spuštěnou jako správce, jinak instalátor řádek
+  vypíše). Na počítači musí běžet SSH server (Nastavení → Volitelné funkce → Server OpenSSH) a uživatel musí být
+  přihlášený.
+- **macOS:** `install.sh --server-key "ssh-ed25519 AAAA… server"` (lze s `--server-only`); klíč se omezí na
+  `server_mac.py`. Zapněte *Nastavení systému → Obecné → Sdílení → Vzdálené přihlášení*.
+- **Na serveru** instalátor vypíše příkazy k registraci, např.
+  `claude mcp add-json -s user word-live-pc '{"command":"ssh","args":["-T","-o","BatchMode=yes","jan@pc","word"]}'`
+  (Windows i `excel-live-pc` s posledním argumentem `excel`).
+- Dřívější omezené klíče s cestou `…/tools/word-live/…` instalátor přepne na `…/tools/office-live/…` (záloha
+  `.bak-officelive`) – stará složka se při instalaci maže a přístup by jinak přestal fungovat.
 
 ## Excel – excel-live (Windows, od 1.8.0; v ikoně od 2.0)
 Instalátor pro Windows nainstaluje i server **excel-live** (když najde Excel). Claude Code pak pracuje i se

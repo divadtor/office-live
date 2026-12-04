@@ -18,6 +18,13 @@
     8. nainstaluje ikonu Office-Live (nabídka Start + spouštění po přihlášení; vypnout -NoAutostart) a spustí ji:
        ikona ukazuje, že agent pracuje, umí úpravy pozastavit / ukončit a hlídá úkoly v komentářích (@ClaudeXY)
        ve Wordu i v Excelu (menu Aplikace).
+  Claude Code na serveru (SSH) – dvě varianty, viz návod:
+    a) TENTO POČÍTAČ OTEVŘE TUNEL NA SERVER: menu ikony → Kde běží Claude Code → Přidat server SSH
+       (počítač potřebuje na serveru shell),
+    b) SERVER VOLÁ TENTO POČÍTAČ (most, autor D. Rot): install.ps1 -ServerKey "ssh-ed25519 AAAA… server"
+       – naplánovaná úloha „Office-Live most“ spouští servery v relaci uživatele (COM vidí jen ji) a klíč
+       serveru se zapíše do authorized_keys omezený na command=…wl_connect.py,restrict (server tu nic jiného
+       nespustí). Bez klíče jen nachystá most a vypíše řádek: -RemoteAccess.
   Instalaci lze spustit opakovaně (aktualizace na novou verzi).
   Diakritika v cestách (např. C:\Users\Dvořák) nevadí – od 1.7.0 si Python a PowerShell předávají text v UTF-8.
 #>
@@ -27,6 +34,8 @@ param(
     [switch]$AddClaudeMd,
     [string]$UserName = "",                  # jméno pro iniciály agenta (jinak jméno uživatele ve Wordu)
     [switch]$NoAutostart,                    # ikonu Office-Live nespouštět po přihlášení
+    [string]$ServerKey = "",                 # veřejný klíč SSH serveru: server volá tento počítač (most)
+    [switch]$RemoteAccess,                   # most nachystat i bez klíče (řádek do authorized_keys jen vypsat)
     [string]$TargetHome = $env:USERPROFILE   # jen pro testování
 )
 $ErrorActionPreference = "Stop"
@@ -136,7 +145,8 @@ if ((Test-Path (Join-Path $old "config.json")) -and -not (Test-Path (Join-Path $
     Copy-Item (Join-Path $old "config.json") (Join-Path $dest "config.json")   # nastavení ikony a jméno agenta
     Ok "nastavení převzato z $old"
 }
-foreach ($f in @("server.py", "excel_server.py", "office_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py")) {
+foreach ($f in @("server.py", "excel_server.py", "office_live_tray.py", "README.md", "selftest.py", "uninstall.ps1", "register.py",
+                 "wl_bridge.py", "wl_connect.py")) {
     Copy-Item (Src $f) (Join-Path $dest $f) -Force
 }
 Ok $dest
@@ -159,6 +169,95 @@ if (Get-ItemProperty "Registry::HKEY_CLASSES_ROOT\Excel.Application\CurVer" -Err
     & $py (Join-Path $dest "selftest.py") $py $xserver
     if ($LASTEXITCODE -ne 0) { Warn "excel-live se nespustil – Word funguje dál, viz chyba výše." }
 } else { Warn "Microsoft Excel nebyl nalezen – excel-live se neregistruje." }
+
+# soubory authorized_keys tohoto uživatele: běžný účet ~\.ssh\authorized_keys, správce (skupina S-1-5-32-544,
+# i bez zvýšení oprávnění) C:\ProgramData\ssh\administrators_authorized_keys – jen ten Windows OpenSSH u správců čte
+$isAdmin = [bool](whoami /groups | Select-String "S-1-5-32-544")
+$akUser = Join-Path $TargetHome ".ssh\authorized_keys"
+$akAdmin = Join-Path $env:ProgramData "ssh\administrators_authorized_keys"
+$ak = if ($isAdmin) { $akAdmin } else { $akUser }
+# dřívější most (word-live) měl ve vynuceném příkazu cestu ...\tools\word-live\ – ta se při instalaci maže
+foreach ($f in @($akUser, $akAdmin)) {
+    if (-not $realHome -or -not (Test-Path $f)) { continue }
+    try {
+        $t = [IO.File]::ReadAllText($f)
+        $n = $t.Replace("\.claude\tools\word-live\", "\.claude\tools\office-live\")
+        if ($n -ne $t) {
+            Copy-Item $f "$f.bak-officelive" -Force
+            [IO.File]::WriteAllText($f, $n, $utf8)
+            Ok "$f`: vynucený příkaz přepnut z word-live na office-live (záloha .bak-officelive)"
+        }
+    } catch { Warn "$f obsahuje cestu k word-live, ale nelze ho upravit (správce) – změňte v něm \tools\word-live\ na \tools\office-live\" }
+}
+
+if ($ServerKey -or $RemoteAccess) {
+    Step "Přístup ze serveru: server volá tento počítač (most Office-Live)"
+    # Word a Excel jsou přes COM vidět jen ze stejné relace Windows; SSH relace je jiná. Most (wl_bridge.py) proto běží
+    # jako naplánovaná úloha v relaci přihlášeného uživatele a SSH klíč serveru smí spustit jen wl_connect.py.
+    $key = Join-Path $dest "bridge.key"
+    if ((Test-Path (Join-Path $old "bridge.key")) -and -not (Test-Path $key)) { Copy-Item (Join-Path $old "bridge.key") $key }
+    if (-not (Test-Path $key)) {
+        $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b)
+        [IO.File]::WriteAllText($key, (($b | ForEach-Object { $_.ToString("x2") }) -join ""))
+    }
+    icacls $key /inheritance:r /grant:r "$($env:USERNAME):(R,W)" "*S-1-5-18:(F)" | Out-Null   # číst jen uživatel a SYSTEM
+    $pyw = Join-Path (Split-Path $py) "pythonw.exe"; if (-not (Test-Path $pyw)) { $pyw = $py }
+    if ($realHome) {
+        Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match 'wl_bridge\.py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+        foreach ($tn in @("word-live-bridge")) {   # dřívější ručně založená úloha mostu (D. Rot)
+            if (Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $tn -Confirm:$false; Ok "odebrána dřívější úloha $tn"
+            }
+        }
+        $user = "$env:USERDOMAIN\$env:USERNAME"
+        $act = New-ScheduledTaskAction -Execute $pyw -Argument "`"$dest\wl_bridge.py`"" -WorkingDirectory $dest
+        $trg = New-ScheduledTaskTrigger -AtLogOn -User $user
+        $pri = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+        $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 `
+               -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -MultipleInstances IgnoreNew
+        Register-ScheduledTask -TaskName "Office-Live most" -Action $act -Trigger $trg -Principal $pri -Settings $set -Force | Out-Null
+        Start-ScheduledTask -TaskName "Office-Live most"
+        Start-Sleep 3
+        if (Test-NetConnection 127.0.0.1 -Port 47614 -InformationLevel Quiet -WarningAction SilentlyContinue) {
+            Ok "most běží (úloha „Office-Live most“, spouští se při přihlášení; 127.0.0.1:47614)"
+        } else { Warn "most nenaslouchá na 127.0.0.1:47614 – viz $dest\state\bridge.log" }
+    }
+    $sshd = Get-Service sshd -ErrorAction SilentlyContinue
+    if (-not $sshd) { Warn "SSH server (OpenSSH Server) není nainstalovaný – jako správce: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0; Start-Service sshd; Set-Service sshd -StartupType Automatic" }
+    elseif ($sshd.Status -ne "Running") { Warn "SSH server (sshd) neběží – jako správce: Start-Service sshd; Set-Service sshd -StartupType Automatic" }
+    else { Ok "SSH server (sshd) běží" }
+
+    $cmd = "`"$py`" `"$dest\wl_connect.py`"".Replace('"', '\"')
+    $prefix = "command=`"$cmd`",restrict "
+    if ($ServerKey) {
+        $ServerKey = $ServerKey.Trim()
+        if ($ServerKey -notmatch '^(ssh-|ecdsa-|sk-)\S+ \S+') { throw "-ServerKey nevypadá jako veřejný klíč SSH (ssh-ed25519 AAAA… komentář)." }
+        $body = ($ServerKey -split ' ')[1]
+        try {
+            New-Item -ItemType Directory -Force (Split-Path $ak) | Out-Null
+            $lines = if (Test-Path $ak) { @(Get-Content $ak -Encoding UTF8 | Where-Object { $_ -and $_ -notmatch [regex]::Escape($body) }) } else { @() }
+            if (Test-Path $ak) { Copy-Item $ak "$ak.bak-officelive" -Force }
+            [IO.File]::WriteAllText($ak, ((@($lines) + ($prefix + $ServerKey)) -join "`n") + "`n", $utf8)
+            if ($isAdmin) { icacls $ak /inheritance:r /grant "*S-1-5-32-544:F" /grant "*S-1-5-18:F" | Out-Null }
+            Ok "klíč serveru zapsán do $ak (smí spustit jen wl_connect.py)"
+        } catch {
+            Warn "do $ak nelze zapisovat (u správce spusťte instalaci jako správce). Vložte do něj ručně řádek:"
+            Write-Host "     $prefix$ServerKey"
+            if ($isAdmin) { Write-Host "   a pak: icacls `"$ak`" /inheritance:r /grant `"*S-1-5-32-544:F`" /grant `"*S-1-5-18:F`"" }
+        }
+    } else {
+        Ok "řádek pro $ak (místo <klíč serveru> veřejný klíč serveru):"
+        Write-Host "     $prefix<klíč serveru>"
+    }
+    $me = "$env:USERNAME@$env:COMPUTERNAME".ToLower()
+    $sfx = ($env:COMPUTERNAME.ToLower() -replace '[^a-z0-9]+', '-')
+    Write-Host "   Na serveru zaregistrujte (jméno počítače / adresu případně upravte, např. jméno v Tailscale):" -ForegroundColor Cyan
+    Write-Host "     claude mcp add-json -s user word-live-$sfx '{`"command`":`"ssh`",`"args`":[`"-T`",`"-o`",`"BatchMode=yes`",`"$me`",`"word`"]}'"
+    if (Test-Path (Join-Path $dest "excel_server.py")) {
+        Write-Host "     claude mcp add-json -s user excel-live-$sfx '{`"command`":`"ssh`",`"args`":[`"-T`",`"-o`",`"BatchMode=yes`",`"$me`",`"excel`"]}'"
+    }
+}
 
 Step "OpenAI Codex (volitelně)"
 $codex = & $py -c "import sys; sys.path.insert(0, sys.argv[1]); import office_live_tray as T; print(T.find_codex() or '')" $dest

@@ -3,7 +3,11 @@
 #
 # Použití (Terminál):  bash ~/Downloads/office-live-macos/install.sh [--no-claude-md] [--python /cesta/python3]
 #                                                               [--user-name "Jméno Příjmení"] [--server-only]
+#                                                               [--server-key "ssh-ed25519 AAAA… server"]
 #   --server-only: jen server pro vzdálený Claude Code (přes SSH) – bez registrace, CLAUDE.md a ikony
+#   --server-key:  varianta „server volá tento počítač“: klíč serveru se zapíše do ~/.ssh/authorized_keys
+#                  omezený na command="…server_mac.py",restrict (server tu nic jiného nespustí);
+#                  opačná varianta „tento počítač otevře tunel na server“ je v menu ikony (Kde běží Claude Code)
 #
 # Co udělá:
 #   1. najde Python 3.10+ (Homebrew / python.org),
@@ -31,7 +35,8 @@ PY_ARG=""
 USER_NAME=""
 AUTOSTART=1
 SERVER_ONLY=0
-TH="$HOME"           # jen pro testování: --home <adresář>
+SERVER_KEY=""
+TH="$HOME"          # jen pro testování: --home <adresář>
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-claude-md) ADD_MD=0 ;;
@@ -40,6 +45,7 @@ while [ $# -gt 0 ]; do
     --user-name) USER_NAME="$2"; shift ;;
     --no-autostart) AUTOSTART=0 ;;
     --server-only) SERVER_ONLY=1; ADD_MD=0; AUTOSTART=0 ;;
+    --server-key) SERVER_KEY="$2"; shift ;;
     *) echo "Neznámý parametr: $1"; exit 2 ;;
   esac
   shift
@@ -97,6 +103,32 @@ chmod +x "$DEST/uninstall.sh"
 printf '#!/bin/bash\nnohup "%s" "%s" >/dev/null 2>&1 &\n' "$VPY" "$DEST/office_live_tray.py" > "$DEST/Office-Live.command"
 chmod +x "$DEST/Office-Live.command"
 c_ok "$DEST"
+
+# Přístup ze serveru (SSH) – dřívější omezený klíč command="…/word-live/server_mac.py" by po smazání staré složky
+# přestal fungovat: cestu přepnout na office-live (se zálohou)
+AK="$TH/.ssh/authorized_keys"
+if [ -f "$AK" ] && grep -q "/.claude/tools/word-live/" "$AK"; then
+  cp "$AK" "$AK.bak-officelive"
+  sed -i '' 's#/\.claude/tools/word-live/#/.claude/tools/office-live/#g' "$AK"
+  c_ok "$AK: vynucený příkaz přepnut z word-live na office-live (záloha .bak-officelive)"
+fi
+if [ -n "$SERVER_KEY" ]; then
+  step "Přístup ze serveru: server volá tento počítač"
+  case "$SERVER_KEY" in ssh-*|ecdsa-*|sk-*) ;; *) echo "--server-key nevypadá jako veřejný klíč SSH"; exit 2 ;; esac
+  BODY="$(echo "$SERVER_KEY" | awk '{print $2}')"
+  mkdir -p "$TH/.ssh" && chmod 700 "$TH/.ssh"
+  touch "$AK" && cp "$AK" "$AK.bak-officelive"
+  grep -v -F "$BODY" "$AK.bak-officelive" > "$AK" || true
+  printf 'command="\\"%s\\" \\"%s\\"",restrict %s\n' "$VPY" "$DEST/server_mac.py" "$SERVER_KEY" >> "$AK"
+  chmod 600 "$AK"
+  c_ok "klíč serveru zapsán do $AK (smí spustit jen server_mac.py)"
+  if ! systemsetup -getremotelogin 2>/dev/null | grep -qi "on"; then
+    c_warn "zapněte Vzdálené přihlášení: Nastavení systému → Obecné → Sdílení → Vzdálené přihlášení"
+  fi
+  SFX="$(hostname -s | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g')"
+  echo "   Na serveru zaregistrujte (adresu případně upravte, např. jméno v Tailscale):"
+  echo "     claude mcp add-json -s user word-live-$SFX '{\"command\":\"ssh\",\"args\":[\"-T\",\"-o\",\"BatchMode=yes\",\"$(whoami)@$(hostname -s)\"]}'"
+fi
 
 if [ "$SERVER_ONLY" = "1" ]; then
   # Claude Code běží jinde (hub) a server spouští přes SSH – tady jen ověřit, že naběhne a vidí Word

@@ -30,13 +30,23 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
 
+def _version_kw() -> dict:
+    """Verze serveru do odpovědi na initialize (serverInfo.version) – jen SDK, které to umí."""
+    import inspect
+    try:
+        return {"version": __version__} if "version" in inspect.signature(FastMCP.__init__).parameters else {}
+    except (TypeError, ValueError):
+        return {}
+
+
 mcp = FastMCP(
     "word-live",
+    **_version_kw(),
     instructions=(
         "Nástroje pro práci s dokumenty otevřenými v Microsoft Wordu pro Mac. "
         "Postup: word_list_documents → word_outline / word_read → úprava. "

@@ -28,7 +28,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 LOG_SHEET = "ClaudeLog"
 LOG_HEAD = ["Čas", "Agent", "Akce", "List", "Oblast", "Popis", "Stav", "Data (pro vrácení)"]
 MAX_JSON = 30000          # limit textu v buňce Excelu je 32 767 znaků
@@ -39,6 +39,7 @@ XL_ERRORS = {-2146826281: "#DIV/0!", -2146826246: "#N/A", -2146826259: "#NAME?",
 
 mcp = FastMCP(
     "excel-live",
+    **W._version_kw(),
     instructions=(
         "Nástroje pro práci se sešity otevřenými v běžícím Microsoft Excelu. Postup: excel_list_workbooks → "
         "excel_overview / excel_read → úprava (excel_write, excel_insert_rows, excel_delete_rows). "
@@ -97,10 +98,11 @@ def _retry(fn, *a, **kw):
 
 def _app():
     pythoncom.CoInitialize()
+    W._gen_cache_heal()   # poškozená mezipaměť gen_py (úklid %TEMP%) by shodila i dynamická volání
     try:
         return _retry(win32com.client.GetActiveObject, "Excel.Application")
     except pythoncom.com_error:
-        raise RuntimeError("Excel neběží. Otevřete sešit v Excelu a zkuste to znovu.")
+        raise RuntimeError(W._not_running("EXCEL.EXE", "Excel", "sešit", "Excelu"))
 
 
 def _workbooks(app) -> list:
@@ -136,7 +138,8 @@ def _wb(workbook: str = ""):
     app = _app()
     wbs = _workbooks(app)
     if not wbs:
-        raise RuntimeError("V Excelu není otevřený žádný sešit.")
+        raise RuntimeError("Excel běží, ale nemá otevřený žádný sešit (úvodní obrazovka). "
+                           "Otevři nebo vytvoř sešit a zkus to znovu.")
     if not workbook:
         try:
             return app, app.ActiveWorkbook or wbs[0]
@@ -412,9 +415,10 @@ def excel_read(range: str = "", sheet: str = "", workbook: str = "", max_cells: 
 @tool
 def excel_find(text: str, sheet: str = "", workbook: str = "", in_formulas: bool = False,
                match_case: bool = False, max_hits: int = 50) -> list[dict]:
-    """Najde buňky obsahující text (v hodnotách, nebo ve vzorcích s in_formulas=True) v listu nebo celém sešitu."""
+    """Najde buňky obsahující text (v hodnotách, nebo ve vzorcích s in_formulas=True) v listu nebo celém sešitu.
+    List ClaudeLog (záznam úprav agenta) se při hledání v celém sešitu vynechává."""
     app, wb = _wb(workbook)
-    sheets = [_ws(wb, sheet)] if sheet else list(wb.Worksheets)
+    sheets = [_ws(wb, sheet)] if sheet else [ws for ws in wb.Worksheets if ws.Name != LOG_SHEET]
     hits = []
     for ws in sheets:
         u = ws.UsedRange

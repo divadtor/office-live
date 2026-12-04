@@ -12,6 +12,7 @@ Zásady:
   Po vložení či smazání se indexy posunou – před další úpravou znovu načti.
 """
 import re
+import subprocess
 import time
 from contextlib import contextmanager
 
@@ -24,7 +25,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta
@@ -401,8 +402,18 @@ def _agent(app, d, register: bool = True, scan: bool = True) -> str:
             pass  # např. chráněný dokument – jméno se použije i bez zápisu do registru
     return name
 
+def _version_kw() -> dict:
+    """Verze serveru do odpovědi na initialize (serverInfo.version) – jen SDK, které to umí."""
+    import inspect
+    try:
+        return {"version": __version__} if "version" in inspect.signature(FastMCP.__init__).parameters else {}
+    except (TypeError, ValueError):
+        return {}
+
+
 mcp = FastMCP(
     "word-live",
+    **_version_kw(),
     instructions=(
         "Nástroje pro práci s dokumenty otevřenými v běžícím Microsoft Wordu. "
         "Postup: word_list_documents → word_outline / word_read → úprava. "
@@ -468,6 +479,34 @@ def _retry(fn, *a, **kw):
 _EARLY = {"ok": None}
 
 
+_HEALED = {"done": False}
+
+
+def _gen_cache_heal(gencache=None) -> None:
+    """Mezipaměť gen_py leží v %TEMP% – úklid Windows (Storage Sense, čištění disku) z ní umí smazat jen část
+    souborů, typicky __init__.py. Složka pak vypadá jako modul bez obsahu a každé volání Wordu končí chybou
+    „module 'win32com.gen_py.…' has no attribute 'CLSIDToClassMap'“. Neúplné složky proto smazat – EnsureDispatch
+    je hned vytvoří znovu (jednou, pár sekund)."""
+    import shutil
+    if _HEALED["done"]:
+        return
+    _HEALED["done"] = True
+    try:
+        if gencache is None:
+            from win32com.client import gencache
+        gp = gencache.GetGeneratePath()
+        broken = [d for d in os.listdir(gp) if os.path.isdir(os.path.join(gp, d))
+                  and not os.path.exists(os.path.join(gp, d, "__init__.py"))]
+        for d in broken:
+            shutil.rmtree(os.path.join(gp, d), ignore_errors=True)
+            for m in [m for m in sys.modules if m.startswith("win32com.gen_py." + d)]:
+                del sys.modules[m]
+        if broken:
+            gencache.Rebuild(verbose=0)   # dicts.dat bez odkazů na smazané složky
+    except Exception:
+        pass
+
+
 def _bind(obj):
     """Předkompilovaná vazba (early binding, win32com gencache): práce s objekty Wordu je 3–4× rychlejší
     než dynamická. Při jakékoli potíži (poškozená mezipaměť gen_py apod.) zůstane dynamická vazba."""
@@ -483,12 +522,48 @@ def _bind(obj):
         return obj
 
 
+def _office_sessions(exe: str) -> tuple:
+    """(relace Windows, v nichž běží proces exe; relace tohoto serveru) – pro srozumitelnou chybu."""
+    import csv
+    import ctypes
+    from ctypes import wintypes
+    mine = wintypes.DWORD(0)
+    try:
+        ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(mine))
+    except Exception:
+        pass
+    found = set()
+    try:
+        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH", "/FI", f"IMAGENAME eq {exe}"], capture_output=True,
+                             text=True, timeout=5, creationflags=0x08000000).stdout
+        for row in csv.reader(out.splitlines()):
+            if len(row) >= 4 and row[0].lower() == exe.lower():
+                found.add(row[3].strip())
+    except Exception:
+        pass
+    return found, str(mine.value)
+
+
+def _not_running(exe: str, app: str, what: str, where: str) -> str:
+    """Hláška, když GetActiveObject aplikaci nenajde: neběží / jen úvodní obrazovka / jiná relace (SSH)."""
+    found, mine = _office_sessions(exe)
+    if not found:
+        return f"{app} neběží. Otevři {what} v {where} a zkus to znovu."
+    if mine in found:
+        return (f"{app} běží, ale nemá otevřený žádný {what} (úvodní obrazovka). "
+                f"Otevři nebo vytvoř {what} a zkus to znovu.")
+    return (f"{app} běží v jiné relaci Windows než tento server (spuštěný např. přímo přes SSH) – COM vidí jen "
+            f"aplikace ve stejné relaci. Pro přístup ze serveru použij most Office-Live "
+            f"(install.ps1 -ServerKey …, viz návod).")
+
+
 def _app():
     pythoncom.CoInitialize()
+    _gen_cache_heal()   # už GetActiveObject sahá do gen_py – opravit dřív, než se poprvé použije
     try:
         app = _bind(_retry(win32com.client.GetActiveObject, "Word.Application"))
     except pythoncom.com_error:
-        raise RuntimeError("Word neběží. Otevři dokument ve Wordu a zkus to znovu.")
+        raise RuntimeError(_not_running("WINWORD.EXE", "Word", "dokument", "Wordu"))
     _lease_expire(app)
     return app
 

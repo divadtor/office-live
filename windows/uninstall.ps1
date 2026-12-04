@@ -16,8 +16,12 @@ $ctoml = Join-Path $TargetHome ".codex\config.toml"
 if ($py -and (Test-Path $reg) -and (Test-Path $ctoml)) { & $py $reg codex-remove $ctoml "word-live"; & $py $reg codex-remove $ctoml "excel-live" }
 else { Write-Host "Registraci odeberte ručně: v $cfg smažte položky mcpServers.word-live a excel-live" -ForegroundColor Yellow }
 Get-CimInstance Win32_Process -Filter "Name='pythonw.exe' OR Name='python.exe'" -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match '(word|office)_live_tray\.py' } |
+    Where-Object { $_.CommandLine -match '(word|office)_live_tray\.py|wl_bridge\.py' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+if (Get-ScheduledTask -TaskName "Office-Live most" -ErrorAction SilentlyContinue) {
+    Unregister-ScheduledTask -TaskName "Office-Live most" -Confirm:$false
+    Write-Host "Odebrána úloha „Office-Live most“. Řádek klíče serveru (command=…wl_connect.py) smažte z authorized_keys ručně." -ForegroundColor Yellow
+}
 foreach ($l in @("Office-Live.lnk", "Word-Live.lnk" | ForEach-Object {
                  (Join-Path ([Environment]::GetFolderPath("Programs")) $_), (Join-Path ([Environment]::GetFolderPath("Startup")) $_) })) {
     if (Test-Path $l) { Remove-Item $l -Force; Write-Host "Smazán zástupce $l" }

@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -320,6 +320,16 @@ def remote_sh(script: str) -> str:
     return f'sh -c "$(echo {base64.b64encode(script.encode("utf-8")).decode()} | base64 -d)"'
 
 
+def reg_name(name: str) -> str:
+    """Jméno registrace v Claude Code na serveru: word-live-<počítač>, aby se počítače sdílející jeden server
+    navzájem nepřepisovaly (D. Rot). config.json → "ssh_mcp_suffix": vlastní přípona; "" = jen word-live."""
+    suf = config().get("ssh_mcp_suffix")
+    if suf is None:
+        suf = socket.gethostname().split(".")[0]
+    suf = re.sub(r"[^a-z0-9]+", "-", str(suf).lower()).strip("-")
+    return f"{name}-{suf}" if suf else name
+
+
 def remote_servers() -> list:
     """Servery zpřístupněné tunelem: word-live a na Windows (je-li nainstalovaný) excel-live."""
     return [n for n in SERVERS if n == "word-live" or (IS_WIN and os.path.exists(SERVERS[n]))]
@@ -374,7 +384,7 @@ class Remote:
 
     def _unregister(self, host):
         try:
-            rm = "\n".join(f"claude mcp remove -s user {n} >/dev/null 2>&1" for n in remote_servers())
+            rm = "\n".join(f"claude mcp remove -s user {reg_name(n)} >/dev/null 2>&1" for n in remote_servers())
             rc, out = self.run(f"{REMOTE_PATH}\n{rm}\ntrue", host=host)
             log(f"SSH {host}: registrace odebrána" if rc == 0 else f"SSH {host}: odebrání registrace: {out[-150:]}")
         except Exception as e:
@@ -443,12 +453,13 @@ class Remote:
                     raise RuntimeError(open(errpath, encoding="utf-8", errors="replace").read().strip()[-300:]
                                        or f"ssh skončil s kódem {self.tunnel.returncode}")
                 # registrace pro interaktivní session Claude Code na serveru (claude mcp add-json, uživatelská úroveň)
-                reg = "\n".join(f"claude mcp remove -s user {n} >/dev/null 2>&1\n"
-                                 f"claude mcp add-json -s user {n} {shlex.quote(json.dumps(self.server_json(n)))}"
+                reg = "\n".join(f"claude mcp remove -s user {reg_name(n)} >/dev/null 2>&1\n"
+                                 f"claude mcp add-json -s user {reg_name(n)} "
+                                 f"{shlex.quote(json.dumps(self.server_json(n)))}"
                                  for n in self.servers)
                 rc, out = self.run(f"{REMOTE_PATH}\ncommand -v claude >/dev/null 2>&1 || "
                                    f"{{ echo 'Claude Code na serveru nenalezen (PATH)'; exit 3; }}\n{reg}")
-                ports = ", ".join(f"{n} {self.rport(n)}" for n in self.servers)
+                ports = ", ".join(f"{reg_name(n)} {self.rport(n)}" for n in self.servers)
                 self.state = "up"
                 self.msg = f"připojeno – {self.host} ({ports})" + ("" if rc == 0 else f" (registrace: {out[-80:]})")
                 log(f"SSH {self.host}: tunel {ports}; "
