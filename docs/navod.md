@@ -9,7 +9,9 @@ D. Rota: přístup „server volá tento počítač“ v instalátoru – most p
 jménem počítače; excel_find vynechává list ClaudeLog; srozumitelná hláška, když je Word/Excel jen na úvodní obrazovce
 nebo v jiné relaci; server hlásí svou verzi; samooprava mezipaměti gen_py po úklidu složky TEMP; oprava selftestu na
 Macu, který shazoval Word) 2026-12-04, **2.3.0** (PowerPoint – ppt-live: čtení a úpravy snímků, textů, tabulek a
-poznámek s logem změn a vrácením, úkoly v komentářích v ikoně Office-Live) 2026-12-04.
+poznámek s logem změn a vrácením, úkoly v komentářích v ikoně Office-Live) 2026-12-04, 2.3.1 (ikona spuštěná
+instalátorem nebo z Claude Code se přesune mimo spouštějící aplikaci – dřív ji ukončila aktualizace aplikace Claude;
+server-errors.log bez běžných hlášek „aplikace neběží“ a nejvýš 5 MB) 2026-12-07.
 
 Zdrojový kód: https://github.com/martinsirovy/office-live (historie změn včetně oprav pro Mac od Davida Rota).
 Ke stažení: [releases](https://github.com/martinsirovy/office-live/releases/latest) (zipy pro Windows a Mac).
@@ -334,6 +336,9 @@ Rozvržení tabulek (šířky sloupců apod.) zatím nemá vlastní nástroj –
 skriptem přes stejné rozhraní.
 
 ## Řešení potíží
+- **Ikona zmizela** → spusťte ji z nabídky Start (Office-Live). Od 2.3.1 se ikona spuštěná z jiné aplikace
+  (instalátor z Claude Code, terminál) sama přesune pod Průzkumník Windows; dřív ji Windows ukončil spolu se
+  spouštějící aplikací, např. při automatické aktualizaci aplikace Claude.
 - **Claude nástroje word_* nevidí** → spusťte novou session; v desktopové aplikaci zkontrolujte
   seznam konektorů / MCP serverů. Ručně: `%USERPROFILE%\.claude.json` → `mcpServers.word-live`.
 - **„Word neběží“** → otevřete dokument ve Wordu.

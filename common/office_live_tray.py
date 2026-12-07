@@ -32,7 +32,7 @@ import traceback
 from contextlib import AsyncExitStack
 from datetime import datetime
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
@@ -1262,9 +1262,62 @@ def headless():
     lock.close()
 
 
+def _parent_exe() -> str:
+    """Název procesu, který ikonu spustil (Windows; '' když už neběží)."""
+    import ctypes
+    from ctypes import wintypes
+
+    class PE(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+    k = ctypes.windll.kernel32
+    k.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    snap = k.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
+    procs, e = {}, PE()
+    e.dwSize = ctypes.sizeof(PE)
+    ok = k.Process32FirstW(snap, ctypes.byref(e))
+    while ok:
+        procs[e.th32ProcessID] = (e.th32ParentProcessID, e.szExeFile)
+        ok = k.Process32NextW(snap, ctypes.byref(e))
+    k.CloseHandle(snap)
+    parent = procs.get(os.getpid(), (0, ""))[0]
+    return procs.get(parent, (0, ""))[1].lower()
+
+
+def detach_from_launcher() -> bool:
+    """Ikona spuštěná z jiné aplikace (instalátor z Claude Code, terminál VS Code …) běží v její skupině procesů
+    (job) a Windows ji ukončí spolu s ní – např. při aktualizaci aplikace Claude („TerminateApplications“,
+    2026-12-04). Proto se taková ikona spustí znovu přes Průzkumník (zástupce v nabídce Start) a sama skončí,
+    jakmile nová kopie převezme zámek. Vrací True = skončit."""
+    if not IS_WIN or "--no-detach" in sys.argv or os.environ.get("OFFICELIVE_NO_DETACH"):
+        return False
+    try:
+        if _parent_exe() == "explorer.exe":   # po přihlášení / z nabídky Start – v pořádku
+            return False
+        lnk = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs\Office-Live.lnk")
+        if not os.path.exists(lnk):
+            return False
+        subprocess.Popen(["explorer.exe", lnk], **hidden())
+        for _ in range(40):  # nová kopie převzala zámek → tato skončí
+            time.sleep(0.5)
+            try:
+                socket.create_connection(("127.0.0.1", LOCK_PORT), timeout=0.3).close()
+                log("ikona spuštěná z jiné aplikace – předána kopii spuštěné přes Průzkumník (nezávislé na aplikaci)")
+                return True
+            except OSError:
+                continue
+    except Exception as e:
+        log(f"přesun ikony mimo spouštějící aplikaci se nepovedl: {e}")
+    return False
+
+
 def main():
     if "--headless" in sys.argv:
         return headless()
+    if detach_from_launcher():
+        return
     try:
         lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         lock.bind(("127.0.0.1", LOCK_PORT))

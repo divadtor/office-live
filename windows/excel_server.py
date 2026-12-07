@@ -28,7 +28,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 LOG_SHEET = "ClaudeLog"
 LOG_HEAD = ["Čas", "Agent", "Akce", "List", "Oblast", "Popis", "Stav", "Data (pro vrácení)"]
 MAX_JSON = 30000          # limit textu v buňce Excelu je 32 767 znaků
@@ -74,12 +74,7 @@ def tool(fn):
             elif isinstance(e, pythoncom.com_error):
                 exc = e.excepinfo[2] if e.excepinfo and len(e.excepinfo) > 2 else None
                 msg = f"Excel: {exc or e.strerror}"
-            try:
-                with open(W._state_path("server-errors.log"), "a", encoding="utf-8") as f:
-                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} excel {fn.__name__} {kw}\n"
-                            f"{traceback.format_exc()}\n")
-            except Exception:
-                pass
+            W._log_error("excel", fn.__name__, kw, e)
             raise ToolError(msg) from e
     return mcp.tool()(wrapper)
 

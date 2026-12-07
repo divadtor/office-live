@@ -30,7 +30,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 MAX_TEXT = 4000
 TRACK_WAIT_S = 5    # jak dlouho čekat, než uživatel odklikne z komentáře (viz _osa); config.json "track_wait_s"
 US, RS = "\x1f", "\x1e"
@@ -218,11 +218,18 @@ def tool(fn):
         except ToolError:
             raise
         except Exception as e:
-            try:
-                with open(_state_path("server-errors.log"), "a", encoding="utf-8") as f:
-                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {fn.__name__} {kw}\n{traceback.format_exc()}\n")
-            except Exception:
-                pass
+            # běžné stavy (Word neběží – hlídač se ptá každých pár sekund –, pozastaveno, text se mezitím změnil)
+            # nezapisovat, log by rostl o ~1 MB denně; nad 5 MB přejmenovat na .1
+            if not (isinstance(e, RuntimeError) and any(m in str(e) for m in (
+                    "neběží", "není otevřen", "pozastaven", "_BUSY", "mezitím změnil"))):
+                try:
+                    path = _state_path("server-errors.log")
+                    if os.path.exists(path) and os.path.getsize(path) > 5 * 1024 * 1024:
+                        os.replace(path, path + ".1")
+                    with open(path, "a", encoding="utf-8") as f:
+                        f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {fn.__name__} {kw}\n{traceback.format_exc()}\n")
+                except Exception:
+                    pass
             # mcp 2.x pošle klientovi text chyby jen u ToolError; jinou výjimku nahradí obecným
             # „Error executing tool …“ – agent by se nedozvěděl, že Word neběží nebo že se odstavec mezitím změnil
             raise ToolError(str(e)) from e

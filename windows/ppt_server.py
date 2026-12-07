@@ -29,7 +29,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 TRUE = -1                   # msoTrue
 ID_TAG = "OFFICELIVE_ID"
 BUSY_HRESULTS = (-2147418111, -2147417846, -2147188160)  # call rejected / retry later / PowerPoint zaneprázdněn
@@ -77,12 +77,7 @@ def tool(fn):
             elif isinstance(e, pythoncom.com_error):
                 exc = e.excepinfo[2] if e.excepinfo and len(e.excepinfo) > 2 else None
                 msg = f"PowerPoint: {exc or e.strerror}"
-            try:
-                with open(W._state_path("server-errors.log"), "a", encoding="utf-8") as f:
-                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} ppt {fn.__name__} {kw}\n"
-                            f"{traceback.format_exc()}\n")
-            except Exception:
-                pass
+            W._log_error("ppt", fn.__name__, kw, e)
             raise ToolError(msg) from e
     return mcp.tool()(wrapper)
 

@@ -25,7 +25,7 @@ except ImportError:  # mcp 1.x
     from mcp.server.fastmcp import FastMCP
     from mcp.server.fastmcp.exceptions import ToolError
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 MAX_TEXT = 4000
 
 # ---------------------------------------------------------------- jméno agenta
@@ -432,6 +432,28 @@ mcp = FastMCP(
     ),
 )
 
+EXPECTED_ERRORS = ("neběží", "nemá otevřen", "není otevřen", "pozastaven", "_BUSY", "mezitím změnil")
+MAX_ERRLOG = 5 * 1024 * 1024
+
+
+def _log_error(tag: str, name: str, kw: dict, e: Exception) -> None:
+    """Zápis neočekávané chyby do state/server-errors.log. Běžné stavy (aplikace neběží – hlídač se ptá každých
+    pár sekund –, pozastaveno, text se mezitím změnil) se nezapisují: log jinak rostl o ~1 MB denně. Nad 5 MB se
+    přejmenuje na .1 (jedna starší kopie)."""
+    import traceback
+    if isinstance(e, RuntimeError) and any(m in str(e) for m in EXPECTED_ERRORS):
+        return
+    try:
+        path = _state_path("server-errors.log")
+        if os.path.exists(path) and os.path.getsize(path) > MAX_ERRLOG:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {tag + ' ' if tag else ''}{name} {kw}\n"
+                    f"{traceback.format_exc()}\n")
+    except Exception:
+        pass
+
+
 def tool(fn):
     """Registrace nástroje + zápis chyb do state/server-errors.log (pro dohledání problémů hlídače)."""
     import functools
@@ -449,11 +471,7 @@ def tool(fn):
         except ToolError:
             raise
         except Exception as e:
-            try:
-                with open(_state_path("server-errors.log"), "a", encoding="utf-8") as f:
-                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {fn.__name__} {kw}\n{traceback.format_exc()}\n")
-            except Exception:
-                pass
+            _log_error("", fn.__name__, kw, e)
             # mcp 2.x pošle klientovi text chyby jen u ToolError; jinou výjimku nahradí obecným „Error executing
             # tool …“ – agent by se nedozvěděl, že Word neběží nebo že se odstavec mezitím změnil (D. Rot, 1.7.0)
             raise ToolError(str(e)) from e
